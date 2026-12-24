@@ -30,7 +30,10 @@ export function RisksTab({ engagementId }: Props) {
   const [loading, setLoading] = useState(true)
   const [viewMode, setViewMode] = useState<ViewMode>('register')
 
-  // Override modal state
+  // Inline override state: tracks pending rationale for a risk whose classification was just changed inline
+  const [inlineOverride, setInlineOverride] = useState<{ riskId: string; classification: RiskClassification; significant: boolean; rationale: string } | null>(null)
+
+  // Override modal state (kept for bulk/explicit overrides)
   const [overrideModal, setOverrideModal] = useState<{ risk: MergedRisk } | null>(null)
   const [overrideForm, setOverrideForm] = useState({ classification: 'Higher' as RiskClassification, significant: false, rationale: '' })
 
@@ -174,6 +177,47 @@ export function RisksTab({ engagementId }: Props) {
     else setOverrideModal(null)
   }
 
+  async function saveInlineOverride() {
+    if (!inlineOverride || !inlineOverride.rationale.trim()) return
+    const lib = libraryRisks.find(r => r.id === inlineOverride.riskId)
+    if (!lib) return
+
+    const { error } = await supabase.from('engagement_risk_overrides').upsert({
+      engagement_id: engagementId,
+      risk_id: inlineOverride.riskId,
+      original_classification: lib.risk_classification,
+      original_significant: lib.significant,
+      override_classification: inlineOverride.classification,
+      override_significant: inlineOverride.significant,
+      rationale: inlineOverride.rationale,
+      overridden_by: 'practitioner',
+    }, { onConflict: 'engagement_id,risk_id' })
+
+    if (error) alert(error.message)
+    else setInlineOverride(null)
+  }
+
+  function handleInlineClassificationChange(risk: MergedRisk, newClassification: RiskClassification) {
+    const lib = libraryRisks.find(r => r.id === risk.risk_id)
+    if (!lib) return
+    // If changing back to library default, remove the override
+    if (newClassification === lib.risk_classification && !risk.override_rationale) {
+      return // already at default, nothing to do
+    }
+    if (newClassification === lib.risk_classification && risk.override_rationale) {
+      // Reverting to default — remove override
+      removeOverride(risk.risk_id)
+      return
+    }
+    // Otherwise, open inline rationale box
+    setInlineOverride({
+      riskId: risk.risk_id,
+      classification: newClassification,
+      significant: risk.effective_significant,
+      rationale: risk.override_rationale ?? '',
+    })
+  }
+
   async function removeOverride(riskId: string) {
     await supabase
       .from('engagement_risk_overrides')
@@ -242,10 +286,10 @@ export function RisksTab({ engagementId }: Props) {
 
   // ---- Render helpers ----
   const classColor = (c: RiskClassification, sig: boolean) =>
-    sig ? 'var(--danger)' : c === 'Higher' ? '#e67e22' : 'var(--accent)'
+    sig ? 'var(--danger)' : c === 'Higher' ? '#e67e22' : c === 'NROMM' ? '#6b7280' : 'var(--accent)'
 
   const classLabel = (c: RiskClassification, sig: boolean) =>
-    sig ? 'Significant' : c
+    sig ? 'Significant' : c === 'NROMM' ? 'NROMM' : c
 
   if (loading) return <p style={{ color: 'var(--fg-muted)' }}>Loading risk register...</p>
 
@@ -311,6 +355,12 @@ export function RisksTab({ engagementId }: Props) {
           </div>
           <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Lower risk</div>
         </div>
+        <div className="card" style={{ padding: 16 }}>
+          <div style={{ fontSize: 24, fontFamily: 'var(--font-heading)', fontWeight: 700, color: '#6b7280' }}>
+            {activeRisks.filter(r => r.effective_classification === 'NROMM').length}
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>NROMM</div>
+        </div>
       </div>
 
       {/* Custom risk form */}
@@ -364,6 +414,7 @@ export function RisksTab({ engagementId }: Props) {
                 <select value={customForm.risk_classification} onChange={e => setCustomForm(f => ({ ...f, risk_classification: e.target.value as RiskClassification }))}>
                   <option value="Higher">Higher</option>
                   <option value="Lower">Lower</option>
+                              <option value="NROMM">NROMM — No Risk of Material Misstatement</option>
                 </select>
               </div>
               <div style={{ display: 'flex', alignItems: 'end', gap: 12 }}>
@@ -435,10 +486,34 @@ export function RisksTab({ engagementId }: Props) {
                           </div>
                           <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 2 }}>{r.assertions}</div>
                         </td>
-                        <td>
-                          <span style={{ color: classColor(r.effective_classification, r.effective_significant), fontWeight: 600 }}>
-                            {classLabel(r.effective_classification, r.effective_significant)}
-                          </span>
+                        <td onClick={e => e.stopPropagation()}>
+                          {r.source === 'library' ? (
+                            <select
+                              value={inlineOverride?.riskId === r.risk_id ? inlineOverride.classification : r.effective_classification}
+                              onChange={e => handleInlineClassificationChange(r, e.target.value as RiskClassification)}
+                              style={{
+                                fontSize: 12,
+                                padding: '2px 4px',
+                                color: classColor(
+                                  inlineOverride?.riskId === r.risk_id ? inlineOverride.classification : r.effective_classification,
+                                  r.effective_significant
+                                ),
+                                fontWeight: 600,
+                                background: 'transparent',
+                                border: '1px solid var(--border)',
+                                borderRadius: 4,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <option value="Higher">Higher</option>
+                              <option value="Lower">Lower</option>
+                              <option value="NROMM">NROMM — No Risk of Material Misstatement</option>
+                            </select>
+                          ) : (
+                            <span style={{ color: classColor(r.effective_classification, r.effective_significant), fontWeight: 600 }}>
+                              {classLabel(r.effective_classification, r.effective_significant)}
+                            </span>
+                          )}
                         </td>
                         <td>
                           <span className="badge" style={{ fontSize: 10 }}>
@@ -494,6 +569,43 @@ export function RisksTab({ engagementId }: Props) {
                           )}
                         </td>
                       </tr>
+                      {/* Inline override rationale box — appears when classification changed */}
+                      {inlineOverride?.riskId === r.risk_id && (
+                        <tr key={`${r.risk_id}-override`}>
+                          <td colSpan={5} style={{ background: 'rgba(59,130,246,.08)', padding: 12, borderLeft: '3px solid #3b82f6' }}>
+                            <div style={{ fontSize: 13 }}>
+                              <div style={{ marginBottom: 8, fontWeight: 600, color: '#3b82f6' }}>
+                                Classification changed to {inlineOverride.classification} — rationale required (ISA 315R.A150)
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13 }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={inlineOverride.significant}
+                                    onChange={e => setInlineOverride(prev => prev ? { ...prev, significant: e.target.checked } : null)}
+                                  />
+                                  Significant risk
+                                </label>
+                              </div>
+                              <textarea
+                                value={inlineOverride.rationale}
+                                onChange={e => setInlineOverride(prev => prev ? { ...prev, rationale: e.target.value } : null)}
+                                rows={2}
+                                placeholder="Document the engagement-specific factors justifying this classification change..."
+                                style={{ width: '100%', marginBottom: 8 }}
+                              />
+                              <div style={{ display: 'flex', gap: 8 }}>
+                                <button className="btn btn-primary" style={{ fontSize: 12 }} onClick={saveInlineOverride} disabled={!inlineOverride.rationale.trim()}>
+                                  Save override
+                                </button>
+                                <button className="btn" style={{ fontSize: 12 }} onClick={() => setInlineOverride(null)}>
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
                       {expandedRisk === r.risk_id && (
                         <tr key={`${r.risk_id}-detail`}>
                           <td colSpan={5} style={{ background: 'rgba(255,255,255,.03)', padding: 16 }}>
@@ -549,6 +661,7 @@ export function RisksTab({ engagementId }: Props) {
                   <select value={overrideForm.classification} onChange={e => setOverrideForm(f => ({ ...f, classification: e.target.value as RiskClassification }))}>
                     <option value="Higher">Higher</option>
                     <option value="Lower">Lower</option>
+                              <option value="NROMM">NROMM — No Risk of Material Misstatement</option>
                   </select>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'end' }}>

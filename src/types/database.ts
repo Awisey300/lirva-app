@@ -443,7 +443,7 @@ export type EngagementRisk = {
 
 // ---- Library risk register types (015 — assertion-driven schema) ----
 
-export type RiskClassification = 'Higher' | 'Lower'
+export type RiskClassification = 'Higher' | 'Lower' | 'NROMM'
 
 export type LibraryRisk = {
   id: string            // e.g. 'CSH.R1', 'REV.R3'
