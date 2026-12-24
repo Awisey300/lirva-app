@@ -20,13 +20,13 @@ const AREA_NAMES: Record<string, string> = {
   BNF: 'Employee benefits & pensions', ITA: 'Intangible assets',
   // Entity risk assessment
   EST: 'Estimates', FX: 'Foreign currency', GCN: 'Going concern',
-  GRP: 'Group & consolidation', RPT: 'Financial reporting',
+  GRP: 'Group & consolidation', FRP: 'Financial reporting',
   RPR: 'Related parties', LIT: 'Litigations & claims', MOJ: 'Judgments',
 }
 
 type RiskCategory = 'account' | 'entity'
 
-const ENTITY_AREAS = new Set(['EST', 'FX', 'GCN', 'GRP', 'RPT', 'RPR', 'LIT', 'MOJ'])
+const ENTITY_AREAS = new Set(['EST', 'FX', 'GCN', 'GRP', 'FRP', 'RPR', 'LIT', 'MOJ'])
 
 function getAreaCategory(areaCode: string): RiskCategory {
   return ENTITY_AREAS.has(areaCode) ? 'entity' : 'account'
