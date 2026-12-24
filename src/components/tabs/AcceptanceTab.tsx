@@ -45,7 +45,6 @@ export function AcceptanceTab({ engagementId }: Props) {
 
   useEffect(() => { fetch() }, [fetch])
   useRealtimeSubscription('engagement_acceptance', fetch, `engagement_id=eq.${engagementId}`)
-  useRealtimeSubscription('engagement_acceptance_responses', fetch, `engagement_id=eq.${engagementId}`)
 
   async function initAcceptance() {
     setSaving(true)
@@ -81,7 +80,7 @@ export function AcceptanceTab({ engagementId }: Props) {
     setResponses(prev => prev.map(r =>
       r.id === responseId ? { ...r, response, comments: comments || null } : r
     ))
-    const { error } = await supabase.from('engagement_acceptance_responses').update({
+    const { error, count } = await supabase.from('engagement_acceptance_responses').update({
       response,
       comments: comments || null,
       responded_at: new Date().toISOString(),
