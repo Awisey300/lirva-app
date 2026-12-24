@@ -54,6 +54,7 @@ export function EvidenceAttachments({ engagementId, sourceTable, sourceId }: Pro
       file_path: path,
       file_size: file.size,
       mime_type: file.type || null,
+      uploaded_by: (await supabase.auth.getUser()).data.user?.id,
     })
 
     if (insertErr) {
