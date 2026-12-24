@@ -8,6 +8,8 @@ import type {
   EngagementCustomRisk,
   MergedRisk,
   RiskClassification,
+  RiskAssertion,
+  EngagementRiskAssertion,
 } from '@/types/database'
 
 // Risk document types
@@ -56,6 +58,29 @@ const DOC_STATUS_COLORS: Record<string, string> = {
   'Signed off': 'var(--accent)',
 }
 
+// ISA 315R assertion definitions
+const ASSERTION_DEFS: { code: string; label: string; category: 'BS' | 'IS' | 'PD' }[] = [
+  // Balance sheet
+  { code: 'EX',   label: 'Existence',       category: 'BS' },
+  { code: 'RO',   label: 'Rights & Oblig.', category: 'BS' },
+  { code: 'CO_B', label: 'Completeness',    category: 'BS' },
+  { code: 'VA',   label: 'Valuation',       category: 'BS' },
+  // Income statement
+  { code: 'OC',   label: 'Occurrence',      category: 'IS' },
+  { code: 'CO_I', label: 'Completeness',    category: 'IS' },
+  { code: 'AC',   label: 'Accuracy',        category: 'IS' },
+  { code: 'CU',   label: 'Cut-off',         category: 'IS' },
+  { code: 'CL_I', label: 'Classification',  category: 'IS' },
+  // Presentation & disclosure
+  { code: 'OR',   label: 'Occ. & Rights',   category: 'PD' },
+  { code: 'CO_P', label: 'Completeness',    category: 'PD' },
+  { code: 'CU_P', label: 'Class. & Underst.', category: 'PD' },
+  { code: 'AV',   label: 'Acc. & Valuation', category: 'PD' },
+]
+
+const CATEGORY_LABELS: Record<string, string> = { BS: 'Balance sheet', IS: 'Transactions', PD: 'Disclosure' }
+const CATEGORY_COLORS: Record<string, string> = { BS: '#8b5cf6', IS: '#3b82f6', PD: '#10b981' }
+
 const AREA_NAMES: Record<string, string> = {
   // Account risk assessment
   CSH: 'Cash & bank', REC: 'Receivables', INV: 'Inventory', PPE: 'Property, plant & equipment',
@@ -89,6 +114,11 @@ export function RisksTab({ engagementId }: Props) {
   const [customRisks, setCustomRisks] = useState<EngagementCustomRisk[]>([])
   const [loading, setLoading] = useState(true)
   const [viewMode, setViewMode] = useState<ViewMode>('register')
+
+  // Assertion state
+  const [riskAssertions, setRiskAssertions] = useState<RiskAssertion[]>([])
+  const [engAssertionOverrides, setEngAssertionOverrides] = useState<EngagementRiskAssertion[]>([])
+  const [assertionPanel, setAssertionPanel] = useState<string | null>(null) // risk_id of open panel
 
   // Inline override state: tracks pending rationale for a risk whose classification was just changed inline
   const [inlineOverride, setInlineOverride] = useState<{ riskId: string; classification: RiskClassification; significant: boolean; rationale: string } | null>(null)
@@ -181,10 +211,23 @@ export function RisksTab({ engagementId }: Props) {
     setDocCounts((data as RiskDocCount[]) ?? [])
   }, [engagementId])
 
+  const fetchRiskAssertions = useCallback(async () => {
+    const { data } = await (supabase.from as any)('risk_assertions')
+      .select('*')
+    setRiskAssertions((data as RiskAssertion[]) ?? [])
+  }, [])
+
+  const fetchEngAssertionOverrides = useCallback(async () => {
+    const { data } = await (supabase.from as any)('engagement_risk_assertions')
+      .select('*')
+      .eq('engagement_id', engagementId)
+    setEngAssertionOverrides((data as EngagementRiskAssertion[]) ?? [])
+  }, [engagementId])
+
   const fetchAll = useCallback(async () => {
-    await Promise.all([fetchLibrary(), fetchOverrides(), fetchExclusions(), fetchCustomRisks(), fetchDocCounts()])
+    await Promise.all([fetchLibrary(), fetchOverrides(), fetchExclusions(), fetchCustomRisks(), fetchDocCounts(), fetchRiskAssertions(), fetchEngAssertionOverrides()])
     setLoading(false)
-  }, [fetchLibrary, fetchOverrides, fetchExclusions, fetchCustomRisks, fetchDocCounts])
+  }, [fetchLibrary, fetchOverrides, fetchExclusions, fetchCustomRisks, fetchDocCounts, fetchRiskAssertions, fetchEngAssertionOverrides])
 
   useEffect(() => { fetchAll() }, [fetchAll])
 
@@ -193,9 +236,29 @@ export function RisksTab({ engagementId }: Props) {
   useRealtimeSubscription('engagement_exclusions', fetchExclusions, `engagement_id=eq.${engagementId}`)
   useRealtimeSubscription('engagement_custom_risks', fetchCustomRisks, `engagement_id=eq.${engagementId}`)
   useRealtimeSubscription('risk_documents', () => { fetchRiskDocuments(); fetchDocCounts() }, `engagement_id=eq.${engagementId}`)
+  useRealtimeSubscription('engagement_risk_assertions', fetchEngAssertionOverrides, `engagement_id=eq.${engagementId}`)
 
   // Doc count per area
   const docCountMap = new Map(docCounts.map(dc => [dc.area_code, dc]))
+
+  // ---- Assertion helpers ----
+  // Build a map: risk_id → Set of assertion codes (library defaults)
+  const riskAssertionMap = new Map<string, Set<string>>()
+  for (const ra of riskAssertions) {
+    if (!riskAssertionMap.has(ra.risk_id)) riskAssertionMap.set(ra.risk_id, new Set())
+    riskAssertionMap.get(ra.risk_id)!.add(ra.assertion_code)
+  }
+
+  // Compute effective assertions per risk: library defaults ± engagement overrides
+  function getEffectiveAssertions(riskId: string): string[] {
+    const base = new Set(riskAssertionMap.get(riskId) ?? [])
+    for (const ov of engAssertionOverrides) {
+      if (ov.risk_id !== riskId) continue
+      if (ov.action === 'add') base.add(ov.assertion_code)
+      if (ov.action === 'remove') base.delete(ov.assertion_code)
+    }
+    return Array.from(base)
+  }
 
   // ---- Merge logic ----
   const overrideMap = new Map(overrides.map(o => [o.risk_id, o]))
@@ -210,6 +273,7 @@ export function RisksTab({ engagementId }: Props) {
         area_code: r.area_code,
         title: r.title,
         assertions: r.assertions,
+        assertion_codes: getEffectiveAssertions(r.id),
         body: r.body,
         fraud_flag: r.fraud_flag,
         inherent_risk_factors: r.inherent_risk_factors,
@@ -226,6 +290,7 @@ export function RisksTab({ engagementId }: Props) {
       area_code: cr.area_code ?? 'GCN',
       title: cr.title,
       assertions: cr.assertions ?? '',
+      assertion_codes: getEffectiveAssertions(cr.custom_risk_id),
       body: cr.body,
       fraud_flag: cr.fraud_flag,
       inherent_risk_factors: cr.inherent_risk_factors,
@@ -389,6 +454,65 @@ export function RisksTab({ engagementId }: Props) {
       .eq('custom_risk_id', customRiskId)
   }
 
+  // ---- Assertion toggle ----
+  async function toggleAssertion(riskId: string, assertionCode: string, currentlyActive: boolean) {
+    if (currentlyActive) {
+      // Check if this is a library default or an engagement-added assertion
+      const isLibraryDefault = riskAssertionMap.get(riskId)?.has(assertionCode)
+      const existingOverride = engAssertionOverrides.find(
+        o => o.risk_id === riskId && o.assertion_code === assertionCode
+      )
+
+      if (isLibraryDefault) {
+        // Library default is active → insert a 'remove' override
+        if (existingOverride?.action === 'add') {
+          // Was added by engagement, just delete the override
+          await (supabase.from as any)('engagement_risk_assertions')
+            .delete()
+            .eq('id', existingOverride.id)
+        } else {
+          await (supabase.from as any)('engagement_risk_assertions')
+            .upsert({
+              engagement_id: engagementId,
+              risk_id: riskId,
+              assertion_code: assertionCode,
+              action: 'remove',
+            }, { onConflict: 'engagement_id,risk_id,assertion_code' })
+        }
+      } else {
+        // Engagement-added assertion → delete the 'add' override
+        if (existingOverride) {
+          await (supabase.from as any)('engagement_risk_assertions')
+            .delete()
+            .eq('id', existingOverride.id)
+        }
+      }
+    } else {
+      // Currently inactive → activate it
+      const isLibraryDefault = riskAssertionMap.get(riskId)?.has(assertionCode)
+      const existingOverride = engAssertionOverrides.find(
+        o => o.risk_id === riskId && o.assertion_code === assertionCode
+      )
+
+      if (isLibraryDefault && existingOverride?.action === 'remove') {
+        // Library default was removed → delete the 'remove' override to restore
+        await (supabase.from as any)('engagement_risk_assertions')
+          .delete()
+          .eq('id', existingOverride.id)
+      } else if (!isLibraryDefault) {
+        // Not a library default → insert an 'add' override
+        await (supabase.from as any)('engagement_risk_assertions')
+          .upsert({
+            engagement_id: engagementId,
+            risk_id: riskId,
+            assertion_code: assertionCode,
+            action: 'add',
+          }, { onConflict: 'engagement_id,risk_id,assertion_code' })
+      }
+    }
+    fetchEngAssertionOverrides()
+  }
+
   // ---- Risk document actions ----
   async function openDocsPanel(areaCode: string) {
     setDocsPanel(areaCode)
@@ -483,6 +607,89 @@ export function RisksTab({ engagementId }: Props) {
 
   const classLabel = (c: RiskClassification, sig: boolean) =>
     sig ? 'Significant' : c === 'NROMM' ? 'NROMM' : c
+
+  // Assertion chip renderer — shows active assertions as colored chips
+  function AssertionChips({ risk }: { risk: MergedRisk }) {
+    const codes = risk.assertion_codes
+    if (codes.length === 0 && !risk.assertions) return null
+    // Fallback to free-text if no normalised assertions yet
+    if (codes.length === 0) return <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 2 }}>{risk.assertions}</div>
+
+    return (
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, marginTop: 3 }}>
+        {ASSERTION_DEFS.filter(a => codes.includes(a.code)).map(a => (
+          <span
+            key={a.code}
+            title={`${a.label} [${CATEGORY_LABELS[a.category]}]`}
+            style={{
+              fontSize: 10,
+              fontWeight: 600,
+              padding: '1px 5px',
+              borderRadius: 3,
+              background: `${CATEGORY_COLORS[a.category]}22`,
+              color: CATEGORY_COLORS[a.category],
+              border: `1px solid ${CATEGORY_COLORS[a.category]}44`,
+              lineHeight: '16px',
+            }}
+          >
+            {a.label}
+          </span>
+        ))}
+      </div>
+    )
+  }
+
+  // Assertion editor — full grid with toggle for each assertion, grouped by category
+  function AssertionEditor({ risk }: { risk: MergedRisk }) {
+    const codes = new Set(risk.assertion_codes)
+    return (
+      <div style={{ marginTop: 12 }}>
+        <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Assertions (ISA 315R)</div>
+        {(['BS', 'IS', 'PD'] as const).map(cat => (
+          <div key={cat} style={{ marginBottom: 8 }}>
+            <div style={{ fontSize: 10, fontWeight: 700, color: CATEGORY_COLORS[cat], marginBottom: 3, textTransform: 'uppercase', letterSpacing: 1 }}>
+              {CATEGORY_LABELS[cat]}
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+              {ASSERTION_DEFS.filter(a => a.category === cat).map(a => {
+                const active = codes.has(a.code)
+                const isLibraryDefault = riskAssertionMap.get(risk.risk_id)?.has(a.code)
+                const hasOverride = engAssertionOverrides.some(
+                  o => o.risk_id === risk.risk_id && o.assertion_code === a.code
+                )
+                return (
+                  <button
+                    key={a.code}
+                    onClick={(e) => { e.stopPropagation(); toggleAssertion(risk.risk_id, a.code, active) }}
+                    title={`${a.label} [${CATEGORY_LABELS[cat]}]${hasOverride ? ' (overridden)' : ''}`}
+                    style={{
+                      fontSize: 11,
+                      fontWeight: active ? 600 : 400,
+                      padding: '2px 8px',
+                      borderRadius: 4,
+                      background: active ? `${CATEGORY_COLORS[cat]}22` : 'transparent',
+                      color: active ? CATEGORY_COLORS[cat] : 'var(--fg-muted)',
+                      border: `1px solid ${active ? CATEGORY_COLORS[cat] + '66' : 'var(--border)'}`,
+                      cursor: 'pointer',
+                      lineHeight: '18px',
+                      opacity: active ? 1 : 0.6,
+                      textDecoration: hasOverride ? 'underline' : 'none',
+                    }}
+                  >
+                    {a.label}
+                    {hasOverride && <span style={{ marginLeft: 3, fontSize: 9 }}>*</span>}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ))}
+        <div style={{ fontSize: 10, color: 'var(--fg-muted)', marginTop: 4 }}>
+          Click to toggle assertions. Underlined (*) = overridden from library default.
+        </div>
+      </div>
+    )
+  }
 
   if (loading) return <p style={{ color: 'var(--fg-muted)' }}>Loading risk register...</p>
 
@@ -705,7 +912,7 @@ export function RisksTab({ engagementId }: Props) {
                             {r.fraud_flag && <span style={{ marginLeft: 6, fontSize: 10, color: 'var(--danger)', fontWeight: 700, background: 'rgba(239,68,68,.15)', padding: '1px 5px', borderRadius: 3 }}>FRAUD</span>}
                             {r.override_rationale && <span style={{ marginLeft: 6, fontSize: 10, color: '#3b82f6', fontWeight: 600 }}>OVERRIDDEN</span>}
                           </div>
-                          <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 2 }}>{r.assertions}</div>
+                          <AssertionChips risk={r} />
                         </td>
                         <td onClick={e => e.stopPropagation()}>
                           {r.source === 'library' ? (
@@ -854,6 +1061,7 @@ export function RisksTab({ engagementId }: Props) {
                                   <strong>Exclusion rationale:</strong> {r.exclusion_rationale}
                                 </p>
                               )}
+                              {!r.excluded && <AssertionEditor risk={r} />}
                             </div>
                           </td>
                         </tr>
@@ -924,7 +1132,7 @@ export function RisksTab({ engagementId }: Props) {
                               {r.fraud_flag && <span style={{ marginLeft: 6, fontSize: 10, color: 'var(--danger)', fontWeight: 700, background: 'rgba(239,68,68,.15)', padding: '1px 5px', borderRadius: 3 }}>FRAUD</span>}
                               {r.override_rationale && <span style={{ marginLeft: 6, fontSize: 10, color: '#3b82f6', fontWeight: 600 }}>OVERRIDDEN</span>}
                             </div>
-                            <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 2 }}>{r.assertions}</div>
+                            <AssertionChips risk={r} />
                           </td>
                           <td onClick={e => e.stopPropagation()}>
                             {r.source === 'library' ? (
@@ -1073,6 +1281,7 @@ export function RisksTab({ engagementId }: Props) {
                                     <strong>Exclusion rationale:</strong> {r.exclusion_rationale}
                                   </p>
                                 )}
+                                {!r.excluded && <AssertionEditor risk={r} />}
                               </div>
                             </td>
                           </tr>

@@ -498,12 +498,41 @@ export type EngagementCustomRisk = {
   created_at: string
 }
 
+/** ISA 315R assertion definition */
+export type Assertion = {
+  code: string        // e.g. 'EX', 'CO_B', 'AC'
+  name: string        // e.g. 'Existence'
+  category: 'BS' | 'IS' | 'PD'
+  description: string | null
+  sort: number
+}
+
+/** Risk-assertion mapping from junction table */
+export type RiskAssertion = {
+  id: number
+  risk_id: string
+  assertion_code: string
+}
+
+/** Per-engagement assertion override */
+export type EngagementRiskAssertion = {
+  id: number
+  engagement_id: number
+  risk_id: string
+  assertion_code: string
+  action: 'add' | 'remove'
+  rationale: string | null
+  modified_by: string
+  modified_at: string
+}
+
 /** Merged risk for display — library risk with overrides applied, or custom risk */
 export type MergedRisk = {
   risk_id: string
   area_code: string
   title: string
   assertions: string
+  assertion_codes: string[]       // normalised assertion codes from junction table
   body: string
   fraud_flag: boolean
   inherent_risk_factors: string | null
