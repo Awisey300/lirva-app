@@ -707,6 +707,11 @@ export interface Database {
       engagement_completion: R & { Row: CompletionResponseRow; Insert: NullableOptional<Omit<CompletionResponseRow, 'id'>>; Update: Partial<Omit<CompletionResponseRow, 'id'>> }
       engagement_workspaces: R & { Row: EngagementWorkspace; Insert: NullableOptional<Omit<EngagementWorkspace, 'id' | 'created_at' | 'updated_at'>>; Update: Partial<Omit<EngagementWorkspace, 'id'>> }
       workspace_documents: R & { Row: WorkspaceDocument; Insert: NullableOptional<Omit<WorkspaceDocument, 'id' | 'created_at' | 'updated_at'>>; Update: Partial<Omit<WorkspaceDocument, 'id'>> }
+      // 015 tables (library-driven risk register)
+      library_risks: R & { Row: LibraryRisk; Insert: NullableOptional<LibraryRisk>; Update: Partial<LibraryRisk> }
+      engagement_risk_overrides: R & { Row: EngagementRiskOverride; Insert: NullableOptional<Omit<EngagementRiskOverride, 'id' | 'overridden_at'>>; Update: Partial<Omit<EngagementRiskOverride, 'id'>> }
+      engagement_exclusions: R & { Row: EngagementExclusion; Insert: NullableOptional<Omit<EngagementExclusion, 'id' | 'excluded_at'>>; Update: Partial<Omit<EngagementExclusion, 'id'>> }
+      engagement_custom_risks: R & { Row: EngagementCustomRisk; Insert: NullableOptional<Omit<EngagementCustomRisk, 'id' | 'created_at'>>; Update: Partial<Omit<EngagementCustomRisk, 'id'>> }
       // 019 tables (testing engine)
       engagement_risks: R & { Row: EngagementRisk; Insert: NullableOptional<Omit<EngagementRisk, 'id' | 'created_at' | 'updated_at'>>; Update: Partial<Omit<EngagementRisk, 'id'>> }
       engagement_samples: R & { Row: EngagementSample; Insert: NullableOptional<Omit<EngagementSample, 'id' | 'created_at' | 'updated_at'>>; Update: Partial<Omit<EngagementSample, 'id'>> }
