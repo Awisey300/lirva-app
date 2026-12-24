@@ -16,6 +16,8 @@ const AREA_NAMES: Record<string, string> = {
   EQY: 'Equity', REV: 'Revenue', PUR: 'Purchases', EXP: 'Expenses',
   PRL: 'Payroll', TAX: 'Tax', GCN: 'Going concern', MOJ: 'Judgments',
   RPT: 'Reporting', EST: 'Estimates',
+  IVT: 'Investments', DRV: 'Deferred revenue', ICA: 'Intercompany', FX: 'Foreign currency',
+  GRP: 'Group & consolidation', BNF: 'Benefits & pensions', ITA: 'Intangible assets',
 }
 
 interface Props { engagementId: number }
