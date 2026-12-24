@@ -11,13 +11,25 @@ import type {
 } from '@/types/database'
 
 const AREA_NAMES: Record<string, string> = {
-  CSH: 'Cash', REC: 'Receivables', INV: 'Inventory', PPE: 'PPE',
-  PAY: 'Payables', LON: 'Loans', PRV: 'Provisions', LEA: 'Leases',
-  EQY: 'Equity', REV: 'Revenue', PUR: 'Purchases', EXP: 'Expenses',
-  PRL: 'Payroll', TAX: 'Tax', GCN: 'Going concern', MOJ: 'Judgments',
-  RPT: 'Reporting', EST: 'Estimates',
-  IVT: 'Investments', DRV: 'Deferred revenue', ICA: 'Intercompany', FX: 'Foreign currency',
-  GRP: 'Group & consolidation', BNF: 'Benefits & pensions', ITA: 'Intangible assets',
+  // Account risk assessment
+  CSH: 'Cash & bank', REC: 'Receivables', INV: 'Inventory', PPE: 'Property, plant & equipment',
+  PAY: 'Payables', LON: 'Loans & borrowings', PRV: 'Provisions', LEA: 'Leases',
+  EQY: 'Equity & reserves', REV: 'Revenue', PUR: 'Purchases', EXP: 'Expenses',
+  PRL: 'Payroll', TAX: 'Tax', IVT: 'Investments & financial instruments',
+  DRV: 'Deferred revenue & contract liabilities', ICA: 'Intercompany balances',
+  BNF: 'Employee benefits & pensions', ITA: 'Intangible assets',
+  // Entity risk assessment
+  EST: 'Estimates', FX: 'Foreign currency', GCN: 'Going concern',
+  GRP: 'Group & consolidation', RPT: 'Financial reporting',
+  RPR: 'Related parties', LIT: 'Litigations & claims', MOJ: 'Judgments',
+}
+
+type RiskCategory = 'account' | 'entity'
+
+const ENTITY_AREAS = new Set(['EST', 'FX', 'GCN', 'GRP', 'RPT', 'RPR', 'LIT', 'MOJ'])
+
+function getAreaCategory(areaCode: string): RiskCategory {
+  return ENTITY_AREAS.has(areaCode) ? 'entity' : 'account'
 }
 
 interface Props { engagementId: number }
@@ -155,6 +167,17 @@ export function RisksTab({ engagementId }: Props) {
     ;(acc[r.area_code] ??= []).push(r)
     return acc
   }, {})
+
+  // Split into account vs entity risk assessments
+  const accountAreas = Object.entries(grouped)
+    .filter(([area]) => getAreaCategory(area) === 'account')
+    .sort(([a], [b]) => a.localeCompare(b))
+  const entityAreas = Object.entries(grouped)
+    .filter(([area]) => getAreaCategory(area) === 'entity')
+    .sort(([a], [b]) => a.localeCompare(b))
+
+  const accountRiskCount = accountAreas.reduce((s, [, risks]) => s + risks.length, 0)
+  const entityRiskCount = entityAreas.reduce((s, [, risks]) => s + risks.length, 0)
 
   // ---- Actions ----
   async function submitOverride() {
@@ -457,11 +480,19 @@ export function RisksTab({ engagementId }: Props) {
             : 'No excluded risks.'}
         </div>
       ) : (
-        Object.entries(grouped)
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([area, areaRisks]) => (
-          <div key={area} className="card" style={{ marginBottom: 16 }}>
-            <h3 style={{ marginBottom: 12 }}>{area} — {AREA_NAMES[area] ?? area}</h3>
+        <>
+        {/* ── Account Risk Assessment ── */}
+        {accountAreas.length > 0 && (
+          <div style={{ marginBottom: 24 }}>
+            <h2 style={{ fontSize: 16, fontWeight: 700, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+              Account Risk Assessment
+              <span style={{ fontSize: 12, fontWeight: 400, color: 'var(--fg-muted)' }}>
+                {accountRiskCount} risk{accountRiskCount !== 1 ? 's' : ''} across {accountAreas.length} area{accountAreas.length !== 1 ? 's' : ''}
+              </span>
+            </h2>
+            {accountAreas.map(([area, areaRisks]) => (
+            <div key={area} className="card" style={{ marginBottom: 16 }}>
+              <h3 style={{ marginBottom: 12 }}>{area} — {AREA_NAMES[area] ?? area}</h3>
             <div style={{ overflowX: 'auto' }}>
               <table style={{ fontSize: 13 }}>
                 <thead>
@@ -645,7 +676,209 @@ export function RisksTab({ engagementId }: Props) {
               </table>
             </div>
           </div>
-        ))
+            ))}
+          </div>
+        )}
+
+        {/* ── Entity Risk Assessment ── */}
+        {entityAreas.length > 0 && (
+          <div style={{ marginBottom: 24 }}>
+            <h2 style={{ fontSize: 16, fontWeight: 700, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+              Entity Risk Assessment
+              <span style={{ fontSize: 12, fontWeight: 400, color: 'var(--fg-muted)' }}>
+                {entityRiskCount} risk{entityRiskCount !== 1 ? 's' : ''} across {entityAreas.length} area{entityAreas.length !== 1 ? 's' : ''}
+              </span>
+            </h2>
+            {entityAreas.map(([area, areaRisks]) => (
+            <div key={area} className="card" style={{ marginBottom: 16 }}>
+              <h3 style={{ marginBottom: 12 }}>{area} — {AREA_NAMES[area] ?? area}</h3>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ fontSize: 13 }}>
+                  <thead>
+                    <tr>
+                      <th style={{ width: 72 }}>ID</th>
+                      <th>Risk</th>
+                      <th style={{ width: 90 }}>Classification</th>
+                      <th style={{ width: 60 }}>Source</th>
+                      <th style={{ width: 120 }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {areaRisks.map(r => (
+                      <Fragment key={r.risk_id}>
+                        <tr style={{ cursor: 'pointer' }} onClick={() => setExpandedRisk(expandedRisk === r.risk_id ? null : r.risk_id)}>
+                          <td>
+                            <span style={{ fontFamily: 'monospace', fontSize: 12 }}>{r.risk_id}</span>
+                          </td>
+                          <td>
+                            <div style={{ fontWeight: 500 }}>
+                              {r.title}
+                              {r.fraud_flag && <span style={{ marginLeft: 6, fontSize: 10, color: 'var(--danger)', fontWeight: 700, background: 'rgba(239,68,68,.15)', padding: '1px 5px', borderRadius: 3 }}>FRAUD</span>}
+                              {r.override_rationale && <span style={{ marginLeft: 6, fontSize: 10, color: '#3b82f6', fontWeight: 600 }}>OVERRIDDEN</span>}
+                            </div>
+                            <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 2 }}>{r.assertions}</div>
+                          </td>
+                          <td onClick={e => e.stopPropagation()}>
+                            {r.source === 'library' ? (
+                              <select
+                                value={inlineOverride?.riskId === r.risk_id ? inlineOverride.classification : r.effective_classification}
+                                onChange={e => handleInlineClassificationChange(r, e.target.value as RiskClassification)}
+                                style={{
+                                  fontSize: 12,
+                                  padding: '2px 4px',
+                                  color: classColor(
+                                    inlineOverride?.riskId === r.risk_id ? inlineOverride.classification : r.effective_classification,
+                                    r.effective_significant
+                                  ),
+                                  fontWeight: 600,
+                                  background: 'transparent',
+                                  border: '1px solid var(--border)',
+                                  borderRadius: 4,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <option value="Higher">Higher</option>
+                                <option value="Lower">Lower</option>
+                                <option value="NROMM">NROMM — No Risk of Material Misstatement</option>
+                              </select>
+                            ) : (
+                              <span style={{ color: classColor(r.effective_classification, r.effective_significant), fontWeight: 600 }}>
+                                {classLabel(r.effective_classification, r.effective_significant)}
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            <span className="badge" style={{ fontSize: 10 }}>
+                              {r.source === 'library' ? 'Library' : 'Custom'}
+                            </span>
+                          </td>
+                          <td>
+                            {viewMode === 'register' ? (
+                              <div style={{ display: 'flex', gap: 4 }} onClick={e => e.stopPropagation()}>
+                                {r.source === 'library' && (
+                                  <>
+                                    <button
+                                      className="btn"
+                                      style={{ fontSize: 11, padding: '2px 8px' }}
+                                      onClick={() => {
+                                        setOverrideModal({ risk: r })
+                                        setOverrideForm({ classification: r.effective_classification, significant: r.effective_significant, rationale: r.override_rationale ?? '' })
+                                      }}
+                                      title="Override classification"
+                                    >
+                                      Override
+                                    </button>
+                                    <button
+                                      className="btn"
+                                      style={{ fontSize: 11, padding: '2px 8px', color: 'var(--danger)' }}
+                                      onClick={() => { setExcludeModal({ risk: r }); setExcludeRationale('') }}
+                                      title="Exclude — not applicable to this engagement"
+                                    >
+                                      Exclude
+                                    </button>
+                                  </>
+                                )}
+                                {r.source === 'custom' && (
+                                  <button
+                                    className="btn"
+                                    style={{ fontSize: 11, padding: '2px 8px', color: 'var(--danger)' }}
+                                    onClick={() => deleteCustomRisk(r.risk_id)}
+                                  >
+                                    Remove
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <div onClick={e => e.stopPropagation()}>
+                                <button
+                                  className="btn"
+                                  style={{ fontSize: 11, padding: '2px 8px', color: 'var(--accent)' }}
+                                  onClick={() => reinstateRisk(r.risk_id)}
+                                >
+                                  Reinstate
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                        {/* Inline override rationale box */}
+                        {inlineOverride?.riskId === r.risk_id && (
+                          <tr key={`${r.risk_id}-override`}>
+                            <td colSpan={5} style={{ background: 'rgba(59,130,246,.08)', padding: 12, borderLeft: '3px solid #3b82f6' }}>
+                              <div style={{ fontSize: 13 }}>
+                                <div style={{ marginBottom: 8, fontWeight: 600, color: '#3b82f6' }}>
+                                  Classification changed to {inlineOverride.classification} — rationale required (ISA 315R.A150)
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
+                                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13 }}>
+                                    <input
+                                      type="checkbox"
+                                      checked={inlineOverride.significant}
+                                      onChange={e => setInlineOverride(prev => prev ? { ...prev, significant: e.target.checked } : null)}
+                                    />
+                                    Significant risk
+                                  </label>
+                                </div>
+                                <textarea
+                                  value={inlineOverride.rationale}
+                                  onChange={e => setInlineOverride(prev => prev ? { ...prev, rationale: e.target.value } : null)}
+                                  rows={2}
+                                  placeholder="Document the engagement-specific factors justifying this classification change..."
+                                  style={{ width: '100%', marginBottom: 8 }}
+                                />
+                                <div style={{ display: 'flex', gap: 8 }}>
+                                  <button className="btn btn-primary" style={{ fontSize: 12 }} onClick={saveInlineOverride} disabled={!inlineOverride.rationale.trim()}>
+                                    Save override
+                                  </button>
+                                  <button className="btn" style={{ fontSize: 12 }} onClick={() => setInlineOverride(null)}>
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                        {expandedRisk === r.risk_id && (
+                          <tr key={`${r.risk_id}-detail`}>
+                            <td colSpan={5} style={{ background: 'rgba(255,255,255,.03)', padding: 16 }}>
+                              <div style={{ fontSize: 13, lineHeight: 1.6 }}>
+                                {r.body && <p style={{ marginBottom: 8 }}>{r.body}</p>}
+                                {r.inherent_risk_factors && (
+                                  <p style={{ marginBottom: 8 }}>
+                                    <strong>Inherent risk factors:</strong> {r.inherent_risk_factors}
+                                  </p>
+                                )}
+                                {r.override_rationale && (
+                                  <p style={{ marginBottom: 8, color: '#3b82f6' }}>
+                                    <strong>Override rationale:</strong> {r.override_rationale}
+                                    <button
+                                      className="btn"
+                                      style={{ fontSize: 11, padding: '1px 6px', marginLeft: 8 }}
+                                      onClick={() => removeOverride(r.risk_id)}
+                                    >
+                                      Revert to library default
+                                    </button>
+                                  </p>
+                                )}
+                                {r.excluded && r.exclusion_rationale && (
+                                  <p style={{ color: 'var(--fg-muted)' }}>
+                                    <strong>Exclusion rationale:</strong> {r.exclusion_rationale}
+                                  </p>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            ))}
+          </div>
+        )}
+        </>
       )}
 
       {/* Override modal */}
