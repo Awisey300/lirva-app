@@ -118,7 +118,6 @@ export function RisksTab({ engagementId }: Props) {
   // Assertion state
   const [riskAssertions, setRiskAssertions] = useState<RiskAssertion[]>([])
   const [engAssertionOverrides, setEngAssertionOverrides] = useState<EngagementRiskAssertion[]>([])
-  const [assertionPanel, setAssertionPanel] = useState<string | null>(null) // risk_id of open panel
 
   // Inline override state: tracks pending rationale for a risk whose classification was just changed inline
   const [inlineOverride, setInlineOverride] = useState<{ riskId: string; classification: RiskClassification; significant: boolean; rationale: string } | null>(null)
