@@ -167,8 +167,7 @@ export function RisksTab({ engagementId }: Props) {
   }, [engagementId])
 
   const fetchRiskDocuments = useCallback(async () => {
-    const { data } = await supabase
-      .from('risk_documents')
+    const { data } = await (supabase.from as any)('risk_documents')
       .select('*')
       .eq('engagement_id', engagementId)
       .order('created_at', { ascending: false })
@@ -176,8 +175,7 @@ export function RisksTab({ engagementId }: Props) {
   }, [engagementId])
 
   const fetchDocCounts = useCallback(async () => {
-    const { data } = await supabase
-      .from('v_risk_document_counts')
+    const { data } = await (supabase.from as any)('v_risk_document_counts')
       .select('*')
       .eq('engagement_id', engagementId)
     setDocCounts((data as RiskDocCount[]) ?? [])
@@ -397,8 +395,7 @@ export function RisksTab({ engagementId }: Props) {
     setShowDocForm(false)
     setEditingDoc(null)
     // Fetch documents for this area
-    const { data } = await supabase
-      .from('risk_documents')
+    const { data } = await (supabase.from as any)('risk_documents')
       .select('*')
       .eq('engagement_id', engagementId)
       .eq('area_code', areaCode)
@@ -416,7 +413,7 @@ export function RisksTab({ engagementId }: Props) {
 
     if (editingDoc) {
       // Update existing
-      const { error } = await supabase.from('risk_documents').update({
+      const { error } = await (supabase.from as any)('risk_documents').update({
         document_type: docForm.document_type,
         title: docForm.title,
         description: docForm.description || null,
@@ -428,7 +425,7 @@ export function RisksTab({ engagementId }: Props) {
       if (error) { alert(error.message); return }
     } else {
       // Insert new
-      const { error } = await supabase.from('risk_documents').insert({
+      const { error } = await (supabase.from as any)('risk_documents').insert({
         engagement_id: engagementId,
         area_code: docsPanel,
         risk_id: docForm.risk_id || null,
@@ -453,13 +450,13 @@ export function RisksTab({ engagementId }: Props) {
     if (newStatus === 'Prepared') updates.preparer_sign_off = new Date().toISOString()
     if (newStatus === 'Signed off') updates.reviewer_sign_off = new Date().toISOString()
 
-    const { error } = await supabase.from('risk_documents').update(updates).eq('id', docId)
+    const { error } = await (supabase.from as any)('risk_documents').update(updates).eq('id', docId)
     if (error) alert(error.message)
     else if (docsPanel) { openDocsPanel(docsPanel); fetchDocCounts() }
   }
 
   async function deleteDocument(docId: number) {
-    const { error } = await supabase.from('risk_documents').delete().eq('id', docId)
+    const { error } = await (supabase.from as any)('risk_documents').delete().eq('id', docId)
     if (error) alert(error.message)
     else if (docsPanel) { openDocsPanel(docsPanel); fetchDocCounts() }
   }
