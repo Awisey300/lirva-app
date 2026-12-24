@@ -652,7 +652,6 @@ export function RisksTab({ engagementId }: Props) {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
               {ASSERTION_DEFS.filter(a => a.category === cat).map(a => {
                 const active = codes.has(a.code)
-                const isLibraryDefault = riskAssertionMap.get(risk.risk_id)?.has(a.code)
                 const hasOverride = engAssertionOverrides.some(
                   o => o.risk_id === risk.risk_id && o.assertion_code === a.code
                 )

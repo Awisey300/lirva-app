@@ -498,8 +498,8 @@ export type EngagementCustomRisk = {
   created_at: string
 }
 
-/** ISA 315R assertion definition */
-export type Assertion = {
+/** ISA 315R assertion definition (normalised) */
+export type AssertionDef = {
   code: string        // e.g. 'EX', 'CO_B', 'AC'
   name: string        // e.g. 'Existence'
   category: 'BS' | 'IS' | 'PD'
