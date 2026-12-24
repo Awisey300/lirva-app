@@ -1,0 +1,233 @@
+/* ============================================================================
+   Lirva — Global Styles
+   Design tokens: Space Grotesk headings, Inter body, #00a862 accent
+   ============================================================================ */
+
+:root {
+  /* Palette */
+  --bg: #ffffff;
+  --bg-subtle: #f8faf9;
+  --bg-card: #ffffff;
+  --border: #e2e8f0;
+  --border-focus: #00a862;
+  --fg: #1a202c;
+  --fg-muted: #64748b;
+  --accent: #00a862;
+  --accent-hover: #008f54;
+  --accent-bg: #e6f7ef;
+  --danger: #e53e3e;
+  --danger-bg: #fff5f5;
+  --warning: #d69e2e;
+  --warning-bg: #fffff0;
+
+  /* Typography */
+  --font-heading: 'Space Grotesk', system-ui, sans-serif;
+  --font-body: 'Inter', system-ui, sans-serif;
+
+  /* Spacing */
+  --radius: 8px;
+  --radius-lg: 12px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f172a;
+    --bg-subtle: #1e293b;
+    --bg-card: #1e293b;
+    --border: #334155;
+    --border-focus: #00c974;
+    --fg: #f1f5f9;
+    --fg-muted: #94a3b8;
+    --accent: #00c974;
+    --accent-hover: #00a862;
+    --accent-bg: #0a2e1d;
+    --danger: #fc8181;
+    --danger-bg: #2d1b1b;
+    --warning: #f6e05e;
+    --warning-bg: #2d2b1b;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #0f172a;
+  --bg-subtle: #1e293b;
+  --bg-card: #1e293b;
+  --border: #334155;
+  --border-focus: #00c974;
+  --fg: #f1f5f9;
+  --fg-muted: #94a3b8;
+  --accent: #00c974;
+  --accent-hover: #00a862;
+  --accent-bg: #0a2e1d;
+  --danger: #fc8181;
+  --danger-bg: #2d1b1b;
+  --warning: #f6e05e;
+  --warning-bg: #2d2b1b;
+  color-scheme: dark;
+}
+
+/* Reset */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--fg);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-heading);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+h1 { font-size: 2rem; }
+h2 { font-size: 1.5rem; }
+h3 { font-size: 1.125rem; }
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+/* Utility classes */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 500;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-card);
+  color: var(--fg);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn:hover {
+  border-color: var(--fg-muted);
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: white;
+  border-color: var(--accent);
+}
+
+.btn-primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.btn-danger {
+  background: var(--danger);
+  color: white;
+  border-color: var(--danger);
+}
+
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.badge-danger {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.badge-warning {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+input, select, textarea {
+  font-family: var(--font-body);
+  font-size: 14px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--fg);
+  width: 100%;
+  transition: border-color 0.15s ease;
+  color-scheme: inherit;
+}
+
+select {
+  color-scheme: light dark;
+  -webkit-appearance: menulist;
+  appearance: menulist;
+}
+
+select option {
+  background: var(--bg);
+  color: var(--fg);
+  padding: 4px 8px;
+}
+
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px var(--accent-bg);
+}
+
+label {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg-muted);
+  margin-bottom: 4px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--fg-muted);
+  padding: 8px 12px;
+  border-bottom: 2px solid var(--border);
+}
+
+td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+tr:hover td {
+  background: var(--bg-subtle);
+}

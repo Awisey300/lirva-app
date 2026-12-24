@@ -1,0 +1,128 @@
+import { useState } from 'react'
+import { useParams } from 'react-router-dom'
+import { useEngagement } from '@/hooks/useEngagements'
+import { AcceptanceTab } from '@/components/tabs/AcceptanceTab'
+import { SetupTab } from '@/components/tabs/SetupTab'
+import { MaterialityTab } from '@/components/tabs/MaterialityTab'
+import { PlanningMemoTab } from '@/components/tabs/PlanningMemoTab'
+import { AnalyticsTab } from '@/components/tabs/AnalyticsTab'
+import { TimelineTab } from '@/components/tabs/TimelineTab'
+import { AuditAreasTab } from '@/components/tabs/AuditAreasTab'
+import { MisstatementsTab } from '@/components/tabs/MisstatementsTab'
+import { CompletionTab } from '@/components/tabs/CompletionTab'
+import { WorkspacesTab } from '@/components/tabs/WorkspacesTab'
+import { RisksTab } from '@/components/tabs/RisksTab'
+import { SamplingTab } from '@/components/tabs/SamplingTab'
+import { ControlsTestingTab } from '@/components/tabs/ControlsTestingTab'
+import { SubstantiveTestingTab } from '@/components/tabs/SubstantiveTestingTab'
+import { ConclusionsTab } from '@/components/tabs/ConclusionsTab'
+
+type TabName =
+  | 'acceptance'
+  | 'setup'
+  | 'materiality'
+  | 'memo'
+  | 'analytics'
+  | 'timeline'
+  | 'areas'
+  | 'risks'
+  | 'sampling'
+  | 'controls'
+  | 'substantive'
+  | 'conclusions'
+  | 'misstatements'
+  | 'completion'
+  | 'workspaces'
+
+const TABS: { key: TabName; label: string }[] = [
+  { key: 'acceptance', label: 'Acceptance' },
+  { key: 'setup', label: 'Setup' },
+  { key: 'materiality', label: 'Materiality' },
+  { key: 'memo', label: 'Planning memo' },
+  { key: 'analytics', label: 'Analytics' },
+  { key: 'timeline', label: 'Timeline' },
+  { key: 'areas', label: 'Audit areas' },
+  { key: 'risks', label: 'Risks' },
+  { key: 'sampling', label: 'Sampling' },
+  { key: 'controls', label: 'Controls' },
+  { key: 'substantive', label: 'Substantive' },
+  { key: 'conclusions', label: 'Conclusions' },
+  { key: 'misstatements', label: 'Misstatements' },
+  { key: 'completion', label: 'Completion' },
+  { key: 'workspaces', label: 'Workspaces' },
+]
+
+export function EngagementPage() {
+  const { id } = useParams<{ id: string }>()
+  const engagementId = id ? parseInt(id, 10) : null
+  const { engagement, loading } = useEngagement(engagementId)
+  const [activeTab, setActiveTab] = useState<TabName>('acceptance')
+
+  if (loading) {
+    return <p style={{ color: 'var(--fg-muted)' }}>Loading engagement...</p>
+  }
+
+  if (!engagement) {
+    return <p style={{ color: 'var(--danger)' }}>Engagement not found.</p>
+  }
+
+  return (
+    <div>
+      {/* Engagement header */}
+      <div style={{ marginBottom: 24 }}>
+        <h1 style={{ marginBottom: 4 }}>{engagement.name}</h1>
+        <p style={{ color: 'var(--fg-muted)', fontSize: 14 }}>
+          {engagement.entity?.name} · {engagement.template?.audit_type} ·{' '}
+          Period end {new Date(engagement.period_end).toLocaleDateString('en-GB')}
+        </p>
+      </div>
+
+      {/* Tab bar */}
+      <div style={{
+        display: 'flex',
+        gap: 0,
+        borderBottom: '2px solid var(--border)',
+        marginBottom: 24,
+        overflowX: 'auto',
+      }}>
+        {TABS.map(tab => (
+          <button
+            key={tab.key}
+            onClick={() => setActiveTab(tab.key)}
+            style={{
+              padding: '10px 16px',
+              fontSize: 13,
+              fontWeight: 500,
+              background: 'none',
+              border: 'none',
+              borderBottom: activeTab === tab.key ? '2px solid var(--accent)' : '2px solid transparent',
+              color: activeTab === tab.key ? 'var(--accent)' : 'var(--fg-muted)',
+              cursor: 'pointer',
+              marginBottom: -2,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Tab content */}
+      {activeTab === 'acceptance' && <AcceptanceTab engagementId={engagement.id} />}
+      {activeTab === 'setup' && <SetupTab engagement={engagement} />}
+      {activeTab === 'materiality' && <MaterialityTab engagementId={engagement.id} />}
+      {activeTab === 'memo' && <PlanningMemoTab engagementId={engagement.id} />}
+      {activeTab === 'analytics' && <AnalyticsTab engagementId={engagement.id} />}
+      {activeTab === 'timeline' && <TimelineTab engagementId={engagement.id} reportDate={engagement.report_date} />}
+      {activeTab === 'areas' && <AuditAreasTab engagementId={engagement.id} />}
+      {activeTab === 'risks' && <RisksTab engagementId={engagement.id} />}
+      {activeTab === 'sampling' && <SamplingTab engagementId={engagement.id} />}
+      {activeTab === 'controls' && <ControlsTestingTab engagementId={engagement.id} />}
+      {activeTab === 'substantive' && <SubstantiveTestingTab engagementId={engagement.id} />}
+      {activeTab === 'conclusions' && <ConclusionsTab engagementId={engagement.id} />}
+      {activeTab === 'misstatements' && <MisstatementsTab engagementId={engagement.id} />}
+      {activeTab === 'completion' && <CompletionTab engagementId={engagement.id} />}
+      {activeTab === 'workspaces' && <WorkspacesTab engagementId={engagement.id} />}
+    </div>
+  )
+}
