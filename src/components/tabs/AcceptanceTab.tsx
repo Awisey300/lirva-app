@@ -77,11 +77,19 @@ export function AcceptanceTab({ engagementId }: Props) {
   }
 
   async function updateResponse(responseId: number, response: AcceptanceResponse, comments: string) {
-    await supabase.from('engagement_acceptance_responses').update({
+    // Optimistic update — reflect change in UI immediately
+    setResponses(prev => prev.map(r =>
+      r.id === responseId ? { ...r, response, comments: comments || null } : r
+    ))
+    const { error } = await supabase.from('engagement_acceptance_responses').update({
       response,
       comments: comments || null,
       responded_at: new Date().toISOString(),
     }).eq('id', responseId)
+    if (error) {
+      setMessage(`Error: ${error.message}`)
+      fetch() // revert on error
+    }
   }
 
   async function updateDecision(decision: AcceptanceDecision, rationale: string) {
