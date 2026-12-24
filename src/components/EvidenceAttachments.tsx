@@ -46,6 +46,7 @@ export function EvidenceAttachments({ engagementId, sourceTable, sourceId }: Pro
     }
 
     // Create the attachment record
+    const { data: { user } } = await supabase.auth.getUser()
     const { error: insertErr } = await supabase.from('evidence_attachments').insert({
       engagement_id: engagementId,
       source_table: sourceTable,
@@ -54,7 +55,7 @@ export function EvidenceAttachments({ engagementId, sourceTable, sourceId }: Pro
       file_path: path,
       file_size: file.size,
       mime_type: file.type || null,
-      uploaded_by: (await supabase.auth.getUser()).data.user?.id,
+      uploaded_by: user?.id ?? '',
     })
 
     if (insertErr) {
