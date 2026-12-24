@@ -1,12 +1,13 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, Fragment } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useRealtimeSubscription } from '@/hooks/useRealtimeSubscription'
 import type {
-  EngagementRisk,
-  Assertion,
-  InherentRisk,
-  ControlRisk,
-  PlannedResponse,
+  LibraryRisk,
+  EngagementRiskOverride,
+  EngagementExclusion,
+  EngagementCustomRisk,
+  MergedRisk,
+  RiskClassification,
 } from '@/types/database'
 
 const AREA_NAMES: Record<string, string> = {
@@ -17,230 +18,589 @@ const AREA_NAMES: Record<string, string> = {
   RPT: 'Reporting', EST: 'Estimates',
 }
 
-const ASSERTIONS: Assertion[] = [
-  'Existence', 'Completeness', 'Accuracy', 'Valuation',
-  'Rights & obligations', 'Presentation', 'Cut-off', 'Occurrence',
-]
-
 interface Props { engagementId: number }
 
-const EMPTY = {
-  area_code: 'REV',
-  assertion: 'Completeness' as Assertion,
-  risk_description: '',
-  fraud_risk: false,
-  inherent_risk: 'Higher' as InherentRisk,
-  control_risk: 'Higher' as ControlRisk,
-  planned_response: 'Combined' as PlannedResponse,
-}
+type ViewMode = 'register' | 'excluded'
 
 export function RisksTab({ engagementId }: Props) {
-  const [risks, setRisks] = useState<EngagementRisk[]>([])
+  const [libraryRisks, setLibraryRisks] = useState<LibraryRisk[]>([])
+  const [overrides, setOverrides] = useState<EngagementRiskOverride[]>([])
+  const [exclusions, setExclusions] = useState<EngagementExclusion[]>([])
+  const [customRisks, setCustomRisks] = useState<EngagementCustomRisk[]>([])
   const [loading, setLoading] = useState(true)
-  const [showForm, setShowForm] = useState(false)
-  const [form, setForm] = useState({ ...EMPTY })
+  const [viewMode, setViewMode] = useState<ViewMode>('register')
 
-  const fetchAll = useCallback(async () => {
+  // Override modal state
+  const [overrideModal, setOverrideModal] = useState<{ risk: MergedRisk } | null>(null)
+  const [overrideForm, setOverrideForm] = useState({ classification: 'Higher' as RiskClassification, significant: false, rationale: '' })
+
+  // Exclude modal state
+  const [excludeModal, setExcludeModal] = useState<{ risk: MergedRisk } | null>(null)
+  const [excludeRationale, setExcludeRationale] = useState('')
+
+  // Custom risk form
+  const [showCustomForm, setShowCustomForm] = useState(false)
+  const [customForm, setCustomForm] = useState({
+    area_code: 'REV',
+    title: '',
+    assertions: '',
+    body: '',
+    fraud_flag: false,
+    risk_classification: 'Higher' as RiskClassification,
+    significant: false,
+    rationale: '',
+  })
+
+  // Expanded risk detail
+  const [expandedRisk, setExpandedRisk] = useState<string | null>(null)
+
+  const fetchLibrary = useCallback(async () => {
     const { data } = await supabase
-      .from('engagement_risks')
+      .from('library_risks')
+      .select('*')
+      .order('area_code')
+      .order('sort')
+    setLibraryRisks((data as LibraryRisk[]) ?? [])
+  }, [])
+
+  const fetchOverrides = useCallback(async () => {
+    const { data } = await supabase
+      .from('engagement_risk_overrides')
       .select('*')
       .eq('engagement_id', engagementId)
-      .order('area_code')
-      .order('assertion')
-    setRisks((data as EngagementRisk[]) ?? [])
-    setLoading(false)
+    setOverrides((data as EngagementRiskOverride[]) ?? [])
   }, [engagementId])
 
+  const fetchExclusions = useCallback(async () => {
+    const { data } = await supabase
+      .from('engagement_exclusions')
+      .select('*')
+      .eq('engagement_id', engagementId)
+      .eq('item_type', 'risk')
+    setExclusions((data as EngagementExclusion[]) ?? [])
+  }, [engagementId])
+
+  const fetchCustomRisks = useCallback(async () => {
+    const { data } = await supabase
+      .from('engagement_custom_risks')
+      .select('*')
+      .eq('engagement_id', engagementId)
+    setCustomRisks((data as EngagementCustomRisk[]) ?? [])
+  }, [engagementId])
+
+  const fetchAll = useCallback(async () => {
+    await Promise.all([fetchLibrary(), fetchOverrides(), fetchExclusions(), fetchCustomRisks()])
+    setLoading(false)
+  }, [fetchLibrary, fetchOverrides, fetchExclusions, fetchCustomRisks])
+
   useEffect(() => { fetchAll() }, [fetchAll])
-  useRealtimeSubscription('engagement_risks', fetchAll, `engagement_id=eq.${engagementId}`)
 
-  async function addRisk() {
-    if (!form.risk_description.trim()) return
-    const { error } = await supabase.from('engagement_risks').insert({
-      engagement_id: engagementId,
-      area_code: form.area_code,
-      assertion: form.assertion,
-      risk_description: form.risk_description,
-      fraud_risk: form.fraud_risk,
-      inherent_risk: form.inherent_risk,
-      control_risk: form.control_risk,
-      planned_response: form.planned_response,
-      status: 'Identified',
-    })
-    if (error) alert(error.message)
-    else { setForm({ ...EMPTY }); setShowForm(false) }
-  }
+  // Realtime on the engagement-level tables
+  useRealtimeSubscription('engagement_risk_overrides', fetchOverrides, `engagement_id=eq.${engagementId}`)
+  useRealtimeSubscription('engagement_exclusions', fetchExclusions, `engagement_id=eq.${engagementId}`)
+  useRealtimeSubscription('engagement_custom_risks', fetchCustomRisks, `engagement_id=eq.${engagementId}`)
 
-  async function updateRisk(id: number, field: string, value: unknown) {
-    await supabase.from('engagement_risks').update({ [field]: value } as any).eq('id', id)
-  }
+  // ---- Merge logic ----
+  const overrideMap = new Map(overrides.map(o => [o.risk_id, o]))
+  const exclusionSet = new Set(exclusions.map(e => e.item_id))
+  const exclusionMap = new Map(exclusions.map(e => [e.item_id, e.rationale]))
 
-  if (loading) return <p style={{ color: 'var(--fg-muted)' }}>Loading risks...</p>
+  const mergedRisks: MergedRisk[] = [
+    ...libraryRisks.map((r): MergedRisk => {
+      const ov = overrideMap.get(r.id)
+      return {
+        risk_id: r.id,
+        area_code: r.area_code,
+        title: r.title,
+        assertions: r.assertions,
+        body: r.body,
+        fraud_flag: r.fraud_flag,
+        inherent_risk_factors: r.inherent_risk_factors,
+        effective_classification: ov?.override_classification ?? r.risk_classification,
+        effective_significant: ov?.override_significant ?? r.significant,
+        source: 'library',
+        override_rationale: ov?.rationale ?? null,
+        excluded: exclusionSet.has(r.id),
+        exclusion_rationale: exclusionMap.get(r.id) ?? null,
+      }
+    }),
+    ...customRisks.map((cr): MergedRisk => ({
+      risk_id: cr.custom_risk_id,
+      area_code: cr.area_code ?? 'GCN',
+      title: cr.title,
+      assertions: cr.assertions ?? '',
+      body: cr.body,
+      fraud_flag: cr.fraud_flag,
+      inherent_risk_factors: cr.inherent_risk_factors,
+      effective_classification: cr.risk_classification,
+      effective_significant: cr.significant,
+      source: 'custom',
+      override_rationale: null,
+      excluded: false,
+      exclusion_rationale: null,
+    })),
+  ]
+
+  const activeRisks = mergedRisks.filter(r => !r.excluded)
+  const excludedRisks = mergedRisks.filter(r => r.excluded)
+  const displayRisks = viewMode === 'register' ? activeRisks : excludedRisks
 
   // Group by area
-  const grouped = risks.reduce<Record<string, EngagementRisk[]>>((acc, r) => {
+  const grouped = displayRisks.reduce<Record<string, MergedRisk[]>>((acc, r) => {
     ;(acc[r.area_code] ??= []).push(r)
     return acc
   }, {})
 
-  const riskColor = (level: string) =>
-    level === 'Significant' ? 'var(--danger)' : level === 'Higher' ? '#e67e22' : 'var(--accent)'
+  // ---- Actions ----
+  async function submitOverride() {
+    if (!overrideModal || !overrideForm.rationale.trim()) return
+    const risk = overrideModal.risk
+    // Find the library default
+    const lib = libraryRisks.find(r => r.id === risk.risk_id)
+    if (!lib) return
+
+    const { error } = await supabase.from('engagement_risk_overrides').upsert({
+      engagement_id: engagementId,
+      risk_id: risk.risk_id,
+      original_classification: lib.risk_classification,
+      original_significant: lib.significant,
+      override_classification: overrideForm.classification,
+      override_significant: overrideForm.significant,
+      rationale: overrideForm.rationale,
+      overridden_by: 'practitioner',
+    }, { onConflict: 'engagement_id,risk_id' })
+
+    if (error) alert(error.message)
+    else setOverrideModal(null)
+  }
+
+  async function removeOverride(riskId: string) {
+    await supabase
+      .from('engagement_risk_overrides')
+      .delete()
+      .eq('engagement_id', engagementId)
+      .eq('risk_id', riskId)
+  }
+
+  async function submitExclusion() {
+    if (!excludeModal || !excludeRationale.trim()) return
+    const { error } = await supabase.from('engagement_exclusions').insert({
+      engagement_id: engagementId,
+      item_type: 'risk',
+      item_id: excludeModal.risk.risk_id,
+      rationale: excludeRationale,
+      excluded_by: 'practitioner',
+    })
+    if (error) alert(error.message)
+    else { setExcludeModal(null); setExcludeRationale('') }
+  }
+
+  async function reinstateRisk(riskId: string) {
+    await supabase
+      .from('engagement_exclusions')
+      .delete()
+      .eq('engagement_id', engagementId)
+      .eq('item_type', 'risk')
+      .eq('item_id', riskId)
+  }
+
+  async function addCustomRisk() {
+    if (!customForm.title.trim() || !customForm.body.trim() || !customForm.rationale.trim()) return
+    // Auto-generate ID: ENG.R{next number}
+    const existingIds = customRisks.map(cr => cr.custom_risk_id)
+    let nextNum = 1
+    while (existingIds.includes(`ENG.R${nextNum}`)) nextNum++
+
+    const { error } = await supabase.from('engagement_custom_risks').insert({
+      engagement_id: engagementId,
+      custom_risk_id: `ENG.R${nextNum}`,
+      area_code: customForm.area_code,
+      title: customForm.title,
+      assertions: customForm.assertions || null,
+      inherent_risk_factors: null,
+      risk_classification: customForm.risk_classification,
+      significant: customForm.significant,
+      fraud_flag: customForm.fraud_flag,
+      body: customForm.body,
+      rationale: customForm.rationale,
+      created_by: 'practitioner',
+    })
+    if (error) alert(error.message)
+    else {
+      setCustomForm({ area_code: 'REV', title: '', assertions: '', body: '', fraud_flag: false, risk_classification: 'Higher', significant: false, rationale: '' })
+      setShowCustomForm(false)
+    }
+  }
+
+  async function deleteCustomRisk(customRiskId: string) {
+    await supabase
+      .from('engagement_custom_risks')
+      .delete()
+      .eq('engagement_id', engagementId)
+      .eq('custom_risk_id', customRiskId)
+  }
+
+  // ---- Render helpers ----
+  const classColor = (c: RiskClassification, sig: boolean) =>
+    sig ? 'var(--danger)' : c === 'Higher' ? '#e67e22' : 'var(--accent)'
+
+  const classLabel = (c: RiskClassification, sig: boolean) =>
+    sig ? 'Significant' : c
+
+  if (loading) return <p style={{ color: 'var(--fg-muted)' }}>Loading risk register...</p>
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+      {/* Header */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
         <h2>Risk Register</h2>
-        <button className="btn btn-primary" onClick={() => setShowForm(true)}>+ Add risk</button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            className={`btn ${viewMode === 'register' ? 'btn-primary' : ''}`}
+            onClick={() => setViewMode('register')}
+            style={{ fontSize: 13 }}
+          >
+            Active ({activeRisks.length})
+          </button>
+          <button
+            className={`btn ${viewMode === 'excluded' ? 'btn-primary' : ''}`}
+            onClick={() => setViewMode('excluded')}
+            style={{ fontSize: 13 }}
+          >
+            Excluded ({excludedRisks.length})
+          </button>
+          <button className="btn btn-primary" onClick={() => setShowCustomForm(true)}>+ Add custom risk</button>
+        </div>
       </div>
+
       <p style={{ color: 'var(--fg-muted)', marginBottom: 24, fontSize: 14 }}>
-        ISA 315R — Identified risks at assertion level. {risks.length} risk{risks.length !== 1 ? 's' : ''} across {Object.keys(grouped).length} area{Object.keys(grouped).length !== 1 ? 's' : ''}.
+        ISA 315R — Pre-populated from firm library. {activeRisks.length} active risk{activeRisks.length !== 1 ? 's' : ''} across {
+          Object.keys(activeRisks.reduce<Record<string, boolean>>((a, r) => { a[r.area_code] = true; return a }, {})).length
+        } area{Object.keys(grouped).length !== 1 ? 's' : ''}.
+        {overrides.length > 0 && ` ${overrides.length} override${overrides.length !== 1 ? 's' : ''} applied.`}
+        {customRisks.length > 0 && ` ${customRisks.length} custom risk${customRisks.length !== 1 ? 's' : ''} added.`}
       </p>
 
       {/* Summary cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 12, marginBottom: 24 }}>
         <div className="card" style={{ padding: 16 }}>
-          <div style={{ fontSize: 24, fontFamily: 'var(--font-heading)', fontWeight: 700 }}>{risks.length}</div>
-          <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Total risks</div>
+          <div style={{ fontSize: 24, fontFamily: 'var(--font-heading)', fontWeight: 700 }}>{activeRisks.length}</div>
+          <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Active risks</div>
         </div>
         <div className="card" style={{ padding: 16 }}>
           <div style={{ fontSize: 24, fontFamily: 'var(--font-heading)', fontWeight: 700, color: 'var(--danger)' }}>
-            {risks.filter(r => r.inherent_risk === 'Significant').length}
+            {activeRisks.filter(r => r.effective_significant).length}
           </div>
           <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Significant</div>
         </div>
         <div className="card" style={{ padding: 16 }}>
           <div style={{ fontSize: 24, fontFamily: 'var(--font-heading)', fontWeight: 700, color: '#e67e22' }}>
-            {risks.filter(r => r.fraud_risk).length}
+            {activeRisks.filter(r => r.fraud_flag).length}
           </div>
           <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Fraud risks</div>
         </div>
         <div className="card" style={{ padding: 16 }}>
-          <div style={{ fontSize: 24, fontFamily: 'var(--font-heading)', fontWeight: 700, color: 'var(--accent)' }}>
-            {risks.filter(r => r.status === 'Concluded').length}
+          <div style={{ fontSize: 24, fontFamily: 'var(--font-heading)', fontWeight: 700 }}>
+            {activeRisks.filter(r => r.effective_classification === 'Higher').length}
           </div>
-          <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Concluded</div>
+          <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Higher risk</div>
+        </div>
+        <div className="card" style={{ padding: 16 }}>
+          <div style={{ fontSize: 24, fontFamily: 'var(--font-heading)', fontWeight: 700, color: 'var(--accent)' }}>
+            {activeRisks.filter(r => r.effective_classification === 'Lower').length}
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Lower risk</div>
         </div>
       </div>
 
-      {/* Add form */}
-      {showForm && (
+      {/* Custom risk form */}
+      {showCustomForm && (
         <div className="card" style={{ marginBottom: 24 }}>
-          <h3 style={{ marginBottom: 12 }}>Identify a risk</h3>
+          <h3 style={{ marginBottom: 12 }}>Add engagement-specific risk</h3>
+          <p style={{ fontSize: 13, color: 'var(--fg-muted)', marginBottom: 12 }}>
+            For risks specific to this entity that are not in the firm library — arising from industry, regulation, prior-year findings, or entity-specific circumstances.
+          </p>
           <div style={{ display: 'grid', gap: 12 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div>
                 <label>Area</label>
-                <select value={form.area_code} onChange={e => setForm(f => ({ ...f, area_code: e.target.value }))}>
+                <select value={customForm.area_code} onChange={e => setCustomForm(f => ({ ...f, area_code: e.target.value }))}>
                   {Object.entries(AREA_NAMES).map(([code, name]) => (
                     <option key={code} value={code}>{code} — {name}</option>
                   ))}
                 </select>
               </div>
               <div>
-                <label>Assertion</label>
-                <select value={form.assertion} onChange={e => setForm(f => ({ ...f, assertion: e.target.value as Assertion }))}>
-                  {ASSERTIONS.map(a => <option key={a} value={a}>{a}</option>)}
+                <label>Assertions</label>
+                <input
+                  type="text"
+                  value={customForm.assertions}
+                  onChange={e => setCustomForm(f => ({ ...f, assertions: e.target.value }))}
+                  placeholder="e.g. Completeness [IS]; Accuracy [IS]"
+                />
+              </div>
+            </div>
+            <div>
+              <label>Risk title</label>
+              <input
+                type="text"
+                value={customForm.title}
+                onChange={e => setCustomForm(f => ({ ...f, title: e.target.value }))}
+                placeholder="Short title for the risk"
+              />
+            </div>
+            <div>
+              <label>Risk description</label>
+              <textarea
+                value={customForm.body}
+                onChange={e => setCustomForm(f => ({ ...f, body: e.target.value }))}
+                rows={3}
+                placeholder="Describe the identified risk and its potential impact..."
+              />
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
+              <div>
+                <label>Classification</label>
+                <select value={customForm.risk_classification} onChange={e => setCustomForm(f => ({ ...f, risk_classification: e.target.value as RiskClassification }))}>
+                  <option value="Higher">Higher</option>
+                  <option value="Lower">Lower</option>
                 </select>
               </div>
-              <div style={{ display: 'flex', alignItems: 'end', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'end', gap: 12 }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-                  <input type="checkbox" checked={form.fraud_risk} onChange={e => setForm(f => ({ ...f, fraud_risk: e.target.checked }))} />
+                  <input type="checkbox" checked={customForm.significant} onChange={e => setCustomForm(f => ({ ...f, significant: e.target.checked }))} />
+                  Significant risk
+                </label>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'end', gap: 12 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={customForm.fraud_flag} onChange={e => setCustomForm(f => ({ ...f, fraud_flag: e.target.checked }))} />
                   Fraud risk (ISA 240)
                 </label>
               </div>
             </div>
             <div>
-              <label>Risk description</label>
+              <label>Rationale (why this risk applies to this engagement)</label>
               <textarea
-                value={form.risk_description}
-                onChange={e => setForm(f => ({ ...f, risk_description: e.target.value }))}
+                value={customForm.rationale}
+                onChange={e => setCustomForm(f => ({ ...f, rationale: e.target.value }))}
                 rows={2}
-                placeholder="Describe the identified risk..."
+                placeholder="Document why this risk is specific to this engagement..."
               />
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
-              <div>
-                <label>Inherent risk</label>
-                <select value={form.inherent_risk} onChange={e => setForm(f => ({ ...f, inherent_risk: e.target.value as InherentRisk }))}>
-                  {(['Higher', 'Lower', 'Significant'] as InherentRisk[]).map(r => <option key={r} value={r}>{r}</option>)}
-                </select>
-              </div>
-              <div>
-                <label>Control risk</label>
-                <select value={form.control_risk} onChange={e => setForm(f => ({ ...f, control_risk: e.target.value as ControlRisk }))}>
-                  {(['Higher', 'Lower', 'Maximum'] as ControlRisk[]).map(r => <option key={r} value={r}>{r}</option>)}
-                </select>
-              </div>
-              <div>
-                <label>Planned response</label>
-                <select value={form.planned_response} onChange={e => setForm(f => ({ ...f, planned_response: e.target.value as PlannedResponse }))}>
-                  {(['Controls reliance', 'Substantive only', 'Combined'] as PlannedResponse[]).map(r => <option key={r} value={r}>{r}</option>)}
-                </select>
-              </div>
-            </div>
             <div style={{ display: 'flex', gap: 8 }}>
-              <button className="btn btn-primary" onClick={addRisk}>Add risk</button>
-              <button className="btn" onClick={() => setShowForm(false)}>Cancel</button>
+              <button className="btn btn-primary" onClick={addCustomRisk}>Add risk</button>
+              <button className="btn" onClick={() => setShowCustomForm(false)}>Cancel</button>
             </div>
           </div>
         </div>
       )}
 
-      {risks.length === 0 ? (
+      {/* Risk register by area */}
+      {Object.keys(grouped).length === 0 ? (
         <div className="card" style={{ textAlign: 'center', padding: 48, color: 'var(--fg-muted)' }}>
-          No risks identified yet. Add risks to generate test plans.
+          {viewMode === 'register'
+            ? 'No active risks. The library may not be seeded yet — run migration 015 in Supabase.'
+            : 'No excluded risks.'}
         </div>
       ) : (
-        Object.entries(grouped).map(([area, areaRisks]) => (
+        Object.entries(grouped)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([area, areaRisks]) => (
           <div key={area} className="card" style={{ marginBottom: 16 }}>
             <h3 style={{ marginBottom: 12 }}>{area} — {AREA_NAMES[area] ?? area}</h3>
             <div style={{ overflowX: 'auto' }}>
               <table style={{ fontSize: 13 }}>
                 <thead>
                   <tr>
-                    <th>Assertion</th>
+                    <th style={{ width: 72 }}>ID</th>
                     <th>Risk</th>
-                    <th>IR</th>
-                    <th>CR</th>
-                    <th>Response</th>
-                    <th>Status</th>
+                    <th style={{ width: 90 }}>Classification</th>
+                    <th style={{ width: 60 }}>Source</th>
+                    <th style={{ width: 120 }}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {areaRisks.map(r => (
-                    <tr key={r.id}>
-                      <td>
-                        <span className="badge">{r.assertion}</span>
-                        {r.fraud_risk && <span style={{ marginLeft: 4, fontSize: 10, color: 'var(--danger)', fontWeight: 700 }}>FRAUD</span>}
-                      </td>
-                      <td style={{ maxWidth: 300 }}>{r.risk_description}</td>
-                      <td><span style={{ color: riskColor(r.inherent_risk), fontWeight: 600 }}>{r.inherent_risk}</span></td>
-                      <td><span style={{ color: riskColor(r.control_risk), fontWeight: 600 }}>{r.control_risk}</span></td>
-                      <td>
-                        <select
-                          value={r.planned_response}
-                          onChange={e => updateRisk(r.id, 'planned_response', e.target.value)}
-                          style={{ fontSize: 12, padding: '4px 8px' }}
-                        >
-                          {(['Controls reliance', 'Substantive only', 'Combined'] as PlannedResponse[]).map(p => <option key={p} value={p}>{p}</option>)}
-                        </select>
-                      </td>
-                      <td>
-                        <select
-                          value={r.status}
-                          onChange={e => updateRisk(r.id, 'status', e.target.value)}
-                          style={{ fontSize: 12, padding: '4px 8px' }}
-                        >
-                          {(['Identified', 'Controls designed', 'Testing planned', 'Concluded'] as const).map(s => <option key={s} value={s}>{s}</option>)}
-                        </select>
-                      </td>
-                    </tr>
+                    <Fragment key={r.risk_id}>
+                      <tr style={{ cursor: 'pointer' }} onClick={() => setExpandedRisk(expandedRisk === r.risk_id ? null : r.risk_id)}>
+                        <td>
+                          <span style={{ fontFamily: 'monospace', fontSize: 12 }}>{r.risk_id}</span>
+                        </td>
+                        <td>
+                          <div style={{ fontWeight: 500 }}>
+                            {r.title}
+                            {r.fraud_flag && <span style={{ marginLeft: 6, fontSize: 10, color: 'var(--danger)', fontWeight: 700, background: 'rgba(239,68,68,.15)', padding: '1px 5px', borderRadius: 3 }}>FRAUD</span>}
+                            {r.override_rationale && <span style={{ marginLeft: 6, fontSize: 10, color: '#3b82f6', fontWeight: 600 }}>OVERRIDDEN</span>}
+                          </div>
+                          <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 2 }}>{r.assertions}</div>
+                        </td>
+                        <td>
+                          <span style={{ color: classColor(r.effective_classification, r.effective_significant), fontWeight: 600 }}>
+                            {classLabel(r.effective_classification, r.effective_significant)}
+                          </span>
+                        </td>
+                        <td>
+                          <span className="badge" style={{ fontSize: 10 }}>
+                            {r.source === 'library' ? 'Library' : 'Custom'}
+                          </span>
+                        </td>
+                        <td>
+                          {viewMode === 'register' ? (
+                            <div style={{ display: 'flex', gap: 4 }} onClick={e => e.stopPropagation()}>
+                              {r.source === 'library' && (
+                                <>
+                                  <button
+                                    className="btn"
+                                    style={{ fontSize: 11, padding: '2px 8px' }}
+                                    onClick={() => {
+                                      setOverrideModal({ risk: r })
+                                      setOverrideForm({ classification: r.effective_classification, significant: r.effective_significant, rationale: r.override_rationale ?? '' })
+                                    }}
+                                    title="Override classification"
+                                  >
+                                    Override
+                                  </button>
+                                  <button
+                                    className="btn"
+                                    style={{ fontSize: 11, padding: '2px 8px', color: 'var(--danger)' }}
+                                    onClick={() => { setExcludeModal({ risk: r }); setExcludeRationale('') }}
+                                    title="Exclude — not applicable to this engagement"
+                                  >
+                                    Exclude
+                                  </button>
+                                </>
+                              )}
+                              {r.source === 'custom' && (
+                                <button
+                                  className="btn"
+                                  style={{ fontSize: 11, padding: '2px 8px', color: 'var(--danger)' }}
+                                  onClick={() => deleteCustomRisk(r.risk_id)}
+                                >
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <div onClick={e => e.stopPropagation()}>
+                              <button
+                                className="btn"
+                                style={{ fontSize: 11, padding: '2px 8px', color: 'var(--accent)' }}
+                                onClick={() => reinstateRisk(r.risk_id)}
+                              >
+                                Reinstate
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                      {expandedRisk === r.risk_id && (
+                        <tr key={`${r.risk_id}-detail`}>
+                          <td colSpan={5} style={{ background: 'rgba(255,255,255,.03)', padding: 16 }}>
+                            <div style={{ fontSize: 13, lineHeight: 1.6 }}>
+                              {r.body && <p style={{ marginBottom: 8 }}>{r.body}</p>}
+                              {r.inherent_risk_factors && (
+                                <p style={{ marginBottom: 8 }}>
+                                  <strong>Inherent risk factors:</strong> {r.inherent_risk_factors}
+                                </p>
+                              )}
+                              {r.override_rationale && (
+                                <p style={{ marginBottom: 8, color: '#3b82f6' }}>
+                                  <strong>Override rationale:</strong> {r.override_rationale}
+                                  <button
+                                    className="btn"
+                                    style={{ fontSize: 11, padding: '1px 6px', marginLeft: 8 }}
+                                    onClick={() => removeOverride(r.risk_id)}
+                                  >
+                                    Revert to library default
+                                  </button>
+                                </p>
+                              )}
+                              {r.excluded && r.exclusion_rationale && (
+                                <p style={{ color: 'var(--fg-muted)' }}>
+                                  <strong>Exclusion rationale:</strong> {r.exclusion_rationale}
+                                </p>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>
             </div>
           </div>
         ))
+      )}
+
+      {/* Override modal */}
+      {overrideModal && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}
+          onClick={() => setOverrideModal(null)}
+        >
+          <div className="card" style={{ maxWidth: 500, width: '90%' }} onClick={e => e.stopPropagation()}>
+            <h3 style={{ marginBottom: 4 }}>Override risk classification</h3>
+            <p style={{ fontSize: 13, color: 'var(--fg-muted)', marginBottom: 16 }}>{overrideModal.risk.risk_id} — {overrideModal.risk.title}</p>
+            <div style={{ display: 'grid', gap: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div>
+                  <label>Classification</label>
+                  <select value={overrideForm.classification} onChange={e => setOverrideForm(f => ({ ...f, classification: e.target.value as RiskClassification }))}>
+                    <option value="Higher">Higher</option>
+                    <option value="Lower">Lower</option>
+                  </select>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'end' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={overrideForm.significant} onChange={e => setOverrideForm(f => ({ ...f, significant: e.target.checked }))} />
+                    Significant risk
+                  </label>
+                </div>
+              </div>
+              <div>
+                <label>Rationale (ISA 315R.A150 — required)</label>
+                <textarea
+                  value={overrideForm.rationale}
+                  onChange={e => setOverrideForm(f => ({ ...f, rationale: e.target.value }))}
+                  rows={3}
+                  placeholder="Document the engagement-specific factors that justify this classification..."
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button className="btn btn-primary" onClick={submitOverride} disabled={!overrideForm.rationale.trim()}>Save override</button>
+                <button className="btn" onClick={() => setOverrideModal(null)}>Cancel</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Exclude modal */}
+      {excludeModal && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}
+          onClick={() => setExcludeModal(null)}
+        >
+          <div className="card" style={{ maxWidth: 500, width: '90%' }} onClick={e => e.stopPropagation()}>
+            <h3 style={{ marginBottom: 4 }}>Exclude risk from engagement</h3>
+            <p style={{ fontSize: 13, color: 'var(--fg-muted)', marginBottom: 16 }}>{excludeModal.risk.risk_id} — {excludeModal.risk.title}</p>
+            <div style={{ display: 'grid', gap: 12 }}>
+              <div>
+                <label>Rationale (ISA 315R.26 — required)</label>
+                <textarea
+                  value={excludeRationale}
+                  onChange={e => setExcludeRationale(e.target.value)}
+                  rows={3}
+                  placeholder="Why this risk does not apply to this engagement..."
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button className="btn" style={{ background: 'var(--danger)', color: '#fff' }} onClick={submitExclusion} disabled={!excludeRationale.trim()}>Exclude risk</button>
+                <button className="btn" onClick={() => setExcludeModal(null)}>Cancel</button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )

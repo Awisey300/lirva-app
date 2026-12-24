@@ -441,6 +441,80 @@ export type EngagementRisk = {
   updated_at: string
 }
 
+// ---- Library risk register types (015 — assertion-driven schema) ----
+
+export type RiskClassification = 'Higher' | 'Lower'
+
+export type LibraryRisk = {
+  id: string            // e.g. 'CSH.R1', 'REV.R3'
+  area_code: string
+  title: string
+  assertions: string    // comma-separated assertion labels
+  body: string
+  fraud_flag: boolean
+  sort: number
+  inherent_risk_factors: string | null
+  risk_classification: RiskClassification
+  significant: boolean
+}
+
+export type EngagementRiskOverride = {
+  id: number
+  engagement_id: number
+  risk_id: string
+  original_classification: RiskClassification
+  original_significant: boolean
+  override_classification: RiskClassification
+  override_significant: boolean
+  rationale: string
+  overridden_by: string
+  overridden_at: string
+}
+
+export type EngagementExclusion = {
+  id: number
+  engagement_id: number
+  item_type: 'risk' | 'procedure'
+  item_id: string
+  rationale: string
+  excluded_by: string
+  excluded_at: string
+}
+
+export type EngagementCustomRisk = {
+  id: number
+  engagement_id: number
+  custom_risk_id: string
+  area_code: string | null
+  title: string
+  assertions: string | null
+  inherent_risk_factors: string | null
+  risk_classification: RiskClassification
+  significant: boolean
+  fraud_flag: boolean
+  body: string
+  rationale: string
+  created_by: string
+  created_at: string
+}
+
+/** Merged risk for display — library risk with overrides applied, or custom risk */
+export type MergedRisk = {
+  risk_id: string
+  area_code: string
+  title: string
+  assertions: string
+  body: string
+  fraud_flag: boolean
+  inherent_risk_factors: string | null
+  effective_classification: RiskClassification
+  effective_significant: boolean
+  source: 'library' | 'custom'
+  override_rationale: string | null
+  excluded: boolean
+  exclusion_rationale: string | null
+}
+
 export type EngagementSample = {
   id: number
   engagement_id: number
