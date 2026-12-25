@@ -44,6 +44,34 @@ interface CustomProcedure {
   created_at: string
 }
 
+interface CustomRisk {
+  id: number
+  engagement_id: number
+  custom_risk_id: string
+  area_code: string | null
+  title: string
+  assertions: string | null
+  inherent_risk_factors: string | null
+  risk_classification: string
+  significant: boolean
+  fraud_flag: boolean
+  body: string
+  rationale: string
+  created_by: string
+  created_at: string
+}
+
+// Unified risk type used for display and linking
+interface UnifiedRisk {
+  id: string
+  area_code: string
+  title: string
+  risk_classification: string | null
+  significant: boolean
+  fraud_flag: boolean
+  source: 'library' | 'custom'
+}
+
 interface Props { engagementId: number }
 
 const PTYPE_LABELS: Record<string, string> = {
@@ -73,6 +101,7 @@ export function ProceduresTab({ engagementId }: Props) {
   const [risks, setRisks] = useState<LibraryRisk[]>([])
   const [exclusions, setExclusions] = useState<EngagementExclusion[]>([])
   const [customProcedures, setCustomProcedures] = useState<CustomProcedure[]>([])
+  const [customRisks, setCustomRisks] = useState<CustomRisk[]>([])
   const [loading, setLoading] = useState(true)
   const [areaFilter, setAreaFilter] = useState<string>('all')
   const [ptypeFilter, setPtypeFilter] = useState<string>('all')
@@ -88,7 +117,7 @@ export function ProceduresTab({ engagementId }: Props) {
   const [deletingCustomId, setDeletingCustomId] = useState<number | null>(null)
 
   const fetchAll = useCallback(async () => {
-    const [procRes, riskRes, exclRes, customRes] = await Promise.all([
+    const [procRes, riskRes, exclRes, customProcRes, customRiskRes] = await Promise.all([
       (supabase.from as any)('library_procedures').select('*').order('area_code').order('sort'),
       (supabase.from as any)('library_risks').select('*').order('area_code').order('sort'),
       (supabase.from as any)('engagement_exclusions')
@@ -99,27 +128,53 @@ export function ProceduresTab({ engagementId }: Props) {
         .select('*')
         .eq('engagement_id', engagementId)
         .order('created_at'),
+      (supabase.from as any)('engagement_custom_risks')
+        .select('*')
+        .eq('engagement_id', engagementId)
+        .order('created_at'),
     ])
     setProcedures(procRes.data ?? [])
     setRisks(riskRes.data ?? [])
     setExclusions(exclRes.data ?? [])
-    setCustomProcedures(customRes.data ?? [])
+    setCustomProcedures(customProcRes.data ?? [])
+    setCustomRisks(customRiskRes.data ?? [])
     setLoading(false)
   }, [engagementId])
 
   useEffect(() => { fetchAll() }, [fetchAll])
 
-  // Build a risk lookup
-  const riskMap = new Map(risks.map(r => [r.id, r]))
+  // Build unified risk list (library + custom)
+  const allRisks: UnifiedRisk[] = [
+    ...risks.map(r => ({
+      id: r.id,
+      area_code: r.area_code,
+      title: r.title,
+      risk_classification: r.risk_classification,
+      significant: r.significant,
+      fraud_flag: r.fraud_flag,
+      source: 'library' as const,
+    })),
+    ...customRisks.map(cr => ({
+      id: cr.custom_risk_id,
+      area_code: cr.area_code ?? '',
+      title: cr.title,
+      risk_classification: cr.risk_classification,
+      significant: cr.significant,
+      fraud_flag: cr.fraud_flag,
+      source: 'custom' as const,
+    })),
+  ]
+
+  const riskMap = new Map(allRisks.map(r => [r.id, r]))
 
   // Parse responds_to into array
-  function getRespondingRisks(respondsTo: string | null): LibraryRisk[] {
+  function getRespondingRisks(respondsTo: string | null): UnifiedRisk[] {
     if (!respondsTo) return []
     return respondsTo
       .split(',')
       .map(id => id.trim())
       .map(id => riskMap.get(id))
-      .filter((r): r is LibraryRisk => r != null)
+      .filter((r): r is UnifiedRisk => r != null)
   }
 
   // Check if a procedure is excluded for this engagement
@@ -139,9 +194,9 @@ export function ProceduresTab({ engagementId }: Props) {
   }
 
   // Get risks for a given area (for the responds_to multi-select)
-  function risksForArea(areaCode: string): LibraryRisk[] {
-    if (!areaCode) return risks
-    return risks.filter(r => r.area_code === areaCode)
+  function risksForArea(areaCode: string): UnifiedRisk[] {
+    if (!areaCode) return allRisks
+    return allRisks.filter(r => r.area_code === areaCode)
   }
 
   async function excludeProcedure(procId: string) {
@@ -413,6 +468,9 @@ export function ProceduresTab({ engagementId }: Props) {
                           {r.fraud_flag && ' 🔴'}
                         </span>
                         {' '}{r.title}
+                        {r.source === 'custom' && (
+                          <span style={{ color: '#8b5cf6', fontWeight: 700, marginLeft: 4, fontSize: 10 }}>[Custom]</span>
+                        )}
                       </span>
                     </label>
                   ))}
@@ -636,6 +694,7 @@ export function ProceduresTab({ engagementId }: Props) {
                                   {r.id}
                                   {r.significant && ' ⚠'}
                                   {r.fraud_flag && ' 🔴'}
+                                  {r.source === 'custom' && ' ✦'}
                                 </span>
                               </Fragment>
                             ))}
@@ -756,6 +815,7 @@ export function ProceduresTab({ engagementId }: Props) {
                     {r.id}
                     {r.significant && ' ⚠'}
                     {r.fraud_flag && ' 🔴'}
+                    {r.source === 'custom' && ' ✦'}
                   </span>
                 </Fragment>
               ))}
