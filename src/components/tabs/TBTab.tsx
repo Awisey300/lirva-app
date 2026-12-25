@@ -2,14 +2,15 @@
  * TBTab.tsx — Trial Balance & Leadsheet Engine
  *
  * Workflow:
- *   1. Upload CSV → parse columns
- *   2. Map CSV columns to account_code / account_name / balance
+ *   1. Upload CSV / Excel / Google Sheet export → parse columns
+ *   2. Map columns to account_code / account_name / balance
  *   3. Map each account line to an ISA area (CSH, REC, etc.)
  *   4. View leadsheet per area (grouped totals)
  *   5. Risk gap analysis — areas with balances but no active risks
  */
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import * as XLSX from 'xlsx'
 import { supabase } from '@/lib/supabase'
 import { AREA_NAMES, ENTITY_AREAS } from '@/lib/audit-constants'
 
@@ -250,16 +251,36 @@ export function TBTab({ engagementId }: { engagementId: number }) {
     }
   }, [imports, view, fetchLines])
 
-  /* ---- CSV upload ---- */
+  /* ---- File upload (CSV, Excel, Google Sheets export) ---- */
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
     setFileName(file.name)
 
+    const isExcel = /\.(xlsx?|xls)$/i.test(file.name)
+
     const reader = new FileReader()
     reader.onload = (evt) => {
-      const text = evt.target?.result as string
-      const { headers, rows } = parseCSV(text)
+      let headers: string[]
+      let rows: string[][]
+
+      if (isExcel) {
+        // Parse Excel / Google Sheets export with SheetJS
+        const data = new Uint8Array(evt.target?.result as ArrayBuffer)
+        const workbook = XLSX.read(data, { type: 'array' })
+        const sheetName = workbook.SheetNames[0]
+        const sheet = workbook.Sheets[sheetName]
+        const jsonData = XLSX.utils.sheet_to_json<string[]>(sheet, { header: 1, defval: '' })
+        headers = (jsonData[0] || []).map(String)
+        rows = jsonData.slice(1).map(r => r.map(String)).filter(r => r.some(c => c !== ''))
+      } else {
+        // Parse CSV
+        const text = evt.target?.result as string
+        const parsed = parseCSV(text)
+        headers = parsed.headers
+        rows = parsed.rows
+      }
+
       setCsvHeaders(headers)
       setCsvRows(rows)
 
@@ -286,7 +307,12 @@ export function TBTab({ engagementId }: { engagementId: number }) {
 
       setView('column-map')
     }
-    reader.readAsText(file)
+
+    if (isExcel) {
+      reader.readAsArrayBuffer(file)
+    } else {
+      reader.readAsText(file)
+    }
   }
 
   /* ---- parse & save to Supabase ---- */
@@ -536,7 +562,7 @@ export function TBTab({ engagementId }: { engagementId: number }) {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".csv"
+        accept=".csv,.xlsx,.xls"
         onChange={handleFileUpload}
         style={{ display: 'none' }}
       />
@@ -552,10 +578,10 @@ export function TBTab({ engagementId }: { engagementId: number }) {
           <div style={{ fontSize: 40, marginBottom: 12 }}>📊</div>
           <p style={{ fontSize: 16, fontWeight: 600, marginBottom: 4 }}>Import Trial Balance</p>
           <p style={{ color: 'var(--fg-muted)', fontSize: 13 }}>
-            Upload a CSV file exported from your accounting software
+            Upload a CSV or Excel file exported from your accounting software
           </p>
           <p style={{ color: 'var(--fg-muted)', fontSize: 12, marginTop: 8 }}>
-            Supported: Xero, Sage, QuickBooks, any standard CSV with account code, name and balance columns
+            Supported: Excel (.xlsx), CSV, Google Sheets (download as .xlsx) — Xero, Sage, QuickBooks and any standard TB format
           </p>
         </div>
       )}
