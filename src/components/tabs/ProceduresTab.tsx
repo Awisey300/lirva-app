@@ -6,7 +6,7 @@ import { AREA_NAMES, ENTITY_AREAS } from '@/lib/audit-constants'
 interface LibraryProcedure {
   id: string
   area_code: string
-  ptype: 'A' | 'D' | 'P'
+  ptype: 'A' | 'D' | 'O'
   body: string
   sort: number
   responds_to: string | null
@@ -36,7 +36,7 @@ interface CustomProcedure {
   engagement_id: number
   custom_procedure_id: string
   area_code: string | null
-  ptype: 'A' | 'D' | 'P'
+  ptype: 'A' | 'D' | 'O'
   responds_to: string | null
   body: string
   rationale: string
@@ -75,22 +75,22 @@ interface UnifiedRisk {
 interface Props { engagementId: number }
 
 const PTYPE_LABELS: Record<string, string> = {
-  A: 'Analytical',
-  D: 'Substantive detail',
-  P: 'Pragmatic / other',
+  D: 'Test of details',
+  A: 'Substantive analytical procedures',
+  O: 'Other substantive procedures',
 }
 
 const PTYPE_COLORS: Record<string, string> = {
-  A: '#8b5cf6',
   D: '#3b82f6',
-  P: '#10b981',
+  A: '#8b5cf6',
+  O: '#10b981',
 }
 
 type ExpandedState = Record<string, boolean>
 
 const EMPTY_FORM = {
   area_code: '',
-  ptype: 'D' as 'A' | 'D' | 'P',
+  ptype: 'D' as 'A' | 'D' | 'O',
   body: '',
   responds_to: [] as string[],
   rationale: '',
@@ -225,7 +225,7 @@ export function ProceduresTab({ engagementId }: Props) {
       const { error } = await supabase.from('substantive_tests').insert({
         engagement_id: engagementId,
         area_code: proc.area_code,
-        test_type: proc.ptype === 'A' ? 'Substantive analytical procedure' : 'Test of details',
+        test_type: proc.ptype === 'A' ? 'Substantive analytical procedure' : proc.ptype === 'O' ? 'Other substantive procedure' : 'Test of details',
         objective: `Respond to: ${respondingRisks.map(r => r.id).join(', ')}`,
         procedure_description: proc.body,
         assertions_covered: null,
@@ -410,12 +410,12 @@ export function ProceduresTab({ engagementId }: Props) {
                 <label style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>Procedure type</label>
                 <select
                   value={customForm.ptype}
-                  onChange={e => setCustomForm(prev => ({ ...prev, ptype: e.target.value as 'A' | 'D' | 'P' }))}
+                  onChange={e => setCustomForm(prev => ({ ...prev, ptype: e.target.value as 'A' | 'D' | 'O' }))}
                   style={{ width: '100%', fontSize: 13 }}
                 >
-                  <option value="A">A — Analytical</option>
-                  <option value="D">D — Substantive detail</option>
-                  <option value="P">P — Pragmatic / other</option>
+                  <option value="D">D — Test of details</option>
+                  <option value="A">A — Substantive analytical procedures</option>
+                  <option value="O">O — Other substantive procedures</option>
                 </select>
               </div>
             </div>
@@ -547,9 +547,9 @@ export function ProceduresTab({ engagementId }: Props) {
           <label style={{ fontSize: 12 }}>Type</label>
           <select value={ptypeFilter} onChange={e => setPtypeFilter(e.target.value)} style={{ fontSize: 13 }}>
             <option value="all">All types</option>
+            <option value="D">D — Test of details ({procedures.filter(p => p.ptype === 'D').length + customProcedures.filter(p => p.ptype === 'D').length})</option>
             <option value="A">A — Analytical ({procedures.filter(p => p.ptype === 'A').length + customProcedures.filter(p => p.ptype === 'A').length})</option>
-            <option value="D">D — Substantive detail ({procedures.filter(p => p.ptype === 'D').length + customProcedures.filter(p => p.ptype === 'D').length})</option>
-            <option value="P">P — Pragmatic ({procedures.filter(p => p.ptype === 'P').length + customProcedures.filter(p => p.ptype === 'P').length})</option>
+            <option value="O">O — Other substantive ({procedures.filter(p => p.ptype === 'O').length + customProcedures.filter(p => p.ptype === 'O').length})</option>
           </select>
         </div>
       </div>
