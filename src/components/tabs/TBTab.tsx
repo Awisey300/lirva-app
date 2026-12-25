@@ -7,6 +7,12 @@
  *   3. Map each account line to an ISA area (CSH, REC, etc.)
  *   4. View leadsheet per area (grouped totals)
  *   5. Risk gap analysis — areas with balances but no active risks
+ *
+ * Linkages:
+ *   - Materiality cross-reference (ISA 320) — flags areas above PM
+ *   - Scoping integration — only flags gaps for scoped-in areas
+ *   - Analytical review (ISA 520) — CY vs PY movement per area
+ *   - Risk register — surfaces gaps for action
  */
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
@@ -56,9 +62,29 @@ interface LeadsheetRow {
   balance: number
   line_count: number
   has_risks: boolean
+  is_scoped: boolean
+  is_material: boolean
+}
+
+interface AnalyticalRow {
+  area_code: string
+  area_name: string
+  cy_balance: number
+  py_balance: number
+  movement: number
+  pct_change: number | null
+  is_significant: boolean
+  significance_reason: string
+}
+
+interface MaterialityData {
+  overall_materiality: number
+  performance_materiality: number
+  trivial_threshold: number
 }
 
 type View = 'upload' | 'column-map' | 'area-map' | 'leadsheet'
+type LeadsheetSubView = 'leadsheet' | 'analytical'
 
 /* ------------------------------------------------------------------ */
 /*  Constants                                                          */
@@ -146,7 +172,6 @@ function parseCSV(text: string): { headers: string[]; rows: string[][] } {
 
 function parseNumber(val: string): number {
   if (!val || val.trim() === '' || val === '-') return 0
-  // Handle accounting format: (1,234.56) → -1234.56
   let clean = val.replace(/[£$€₦¥,\s]/g, '')
   if (clean.startsWith('(') && clean.endsWith(')')) {
     clean = '-' + clean.slice(1, -1)
@@ -163,6 +188,7 @@ function parseNumber(val: string): number {
 export function TBTab({ engagementId }: { engagementId: number }) {
   /* ---- state ---- */
   const [view, setView] = useState<View>('upload')
+  const [subView, setSubView] = useState<LeadsheetSubView>('leadsheet')
   const [imports, setImports] = useState<TBImport[]>([])
   const [activeImportId, setActiveImportId] = useState<number | null>(null)
   const [lines, setLines] = useState<TBLine[]>([])
@@ -191,6 +217,16 @@ export function TBTab({ engagementId }: { engagementId: number }) {
   // Risk data for gap analysis
   const [activeRiskAreas, setActiveRiskAreas] = useState<Set<string>>(new Set())
 
+  // Materiality linkage (ISA 320)
+  const [materiality, setMateriality] = useState<MaterialityData | null>(null)
+
+  // Scoping linkage — which areas are scoped in via engagement_areas
+  const [scopedAreas, setScopedAreas] = useState<Set<string>>(new Set())
+
+  // Prior year lines for analytical review
+  const [pyLines, setPyLines] = useState<TBLine[]>([])
+  const [pyImportId, setPyImportId] = useState<number | null>(null)
+
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   /* ---- data fetching ---- */
@@ -211,7 +247,6 @@ export function TBTab({ engagementId }: { engagementId: number }) {
   }, [])
 
   const fetchRiskAreas = useCallback(async () => {
-    // Get areas from library risks (via engagement_areas minus exclusions)
     const { data: libRisks } = await (supabase.from as any)('library_risks')
       .select('area_code')
     const { data: exclusions } = await (supabase.from as any)('engagement_exclusions')
@@ -237,19 +272,62 @@ export function TBTab({ engagementId }: { engagementId: number }) {
     setActiveRiskAreas(areas)
   }, [engagementId])
 
+  const fetchMateriality = useCallback(async () => {
+    const { data } = await supabase
+      .from('engagement_materiality')
+      .select('overall_materiality, performance_materiality, trivial_threshold')
+      .eq('engagement_id', engagementId)
+      .maybeSingle()
+    if (data) {
+      setMateriality({
+        overall_materiality: data.overall_materiality ?? 0,
+        performance_materiality: data.performance_materiality ?? 0,
+        trivial_threshold: data.trivial_threshold ?? 0,
+      })
+    }
+  }, [engagementId])
+
+  const fetchScopedAreas = useCallback(async () => {
+    const { data } = await supabase
+      .from('engagement_areas')
+      .select('area_code')
+      .eq('engagement_id', engagementId)
+    if (data) {
+      setScopedAreas(new Set(data.map((a: any) => a.area_code)))
+    }
+  }, [engagementId])
+
   useEffect(() => {
     setLoading(true)
-    Promise.all([fetchImports(), fetchRiskAreas()]).then(() => setLoading(false))
-  }, [fetchImports, fetchRiskAreas])
+    Promise.all([
+      fetchImports(),
+      fetchRiskAreas(),
+      fetchMateriality(),
+      fetchScopedAreas(),
+    ]).then(() => setLoading(false))
+  }, [fetchImports, fetchRiskAreas, fetchMateriality, fetchScopedAreas])
 
-  // When imports load, go to right view
+  // When imports load, go to right view & load PY if available
   useEffect(() => {
     if (imports.length > 0 && view === 'upload') {
-      setActiveImportId(imports[0].id)
-      fetchLines(imports[0].id)
+      const cyImport = imports.find(i => i.period_label === 'Current Year') || imports[0]
+      setActiveImportId(cyImport.id)
+      fetchLines(cyImport.id)
       setView('leadsheet')
     }
-  }, [imports, view, fetchLines])
+    // Load PY lines if available
+    const pyImport = imports.find(i => i.period_label === 'Prior Year')
+    if (pyImport && pyImport.id !== pyImportId) {
+      setPyImportId(pyImport.id)
+      ;(async () => {
+        const { data } = await (supabase.from as any)('tb_lines')
+          .select('*')
+          .eq('import_id', pyImport.id)
+          .order('account_code')
+        if (data) setPyLines(data)
+      })()
+    }
+  }, [imports, view, fetchLines, pyImportId])
 
   /* ---- File upload (CSV, Excel, Google Sheets export) ---- */
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -265,7 +343,6 @@ export function TBTab({ engagementId }: { engagementId: number }) {
       let rows: string[][]
 
       if (isExcel) {
-        // Parse Excel / Google Sheets export with SheetJS
         const data = new Uint8Array(evt.target?.result as ArrayBuffer)
         const workbook = XLSX.read(data, { type: 'array' })
         const sheetName = workbook.SheetNames[0]
@@ -274,7 +351,6 @@ export function TBTab({ engagementId }: { engagementId: number }) {
         headers = (jsonData[0] || []).map(String)
         rows = jsonData.slice(1).map(r => r.map(String)).filter(r => r.some(c => c !== ''))
       } else {
-        // Parse CSV
         const text = evt.target?.result as string
         const parsed = parseCSV(text)
         headers = parsed.headers
@@ -319,7 +395,6 @@ export function TBTab({ engagementId }: { engagementId: number }) {
   const handleImport = async () => {
     setSaving(true)
     try {
-      // Parse rows using selected columns
       const parsed: ParsedRow[] = csvRows.map(row => {
         const code = row[colCode] || ''
         const name = row[colName] || ''
@@ -332,15 +407,12 @@ export function TBTab({ engagementId }: { engagementId: number }) {
         return { account_code: code, account_name: name, balance }
       }).filter(r => r.account_code.trim() !== '')
 
-      // Check for existing import with same period
       const existing = imports.find(i => i.period_label === periodLabel)
       if (existing) {
-        // Delete existing and re-import
         await (supabase.from as any)('tb_lines').delete().eq('import_id', existing.id)
         await (supabase.from as any)('tb_imports').delete().eq('id', existing.id)
       }
 
-      // Create import record
       const { data: imp, error: impErr } = await (supabase.from as any)('tb_imports')
         .insert({
           engagement_id: engagementId,
@@ -357,7 +429,6 @@ export function TBTab({ engagementId }: { engagementId: number }) {
 
       if (impErr || !imp) { alert('Failed to create import: ' + (impErr?.message || 'unknown')); return }
 
-      // Auto-suggest area codes
       const linesData = parsed.map(r => ({
         import_id: imp.id,
         engagement_id: engagementId,
@@ -369,14 +440,12 @@ export function TBTab({ engagementId }: { engagementId: number }) {
         mapped_at: suggestArea(r.account_name) ? new Date().toISOString() : null,
       }))
 
-      // Insert in batches of 50
       for (let i = 0; i < linesData.length; i += 50) {
         const batch = linesData.slice(i, i + 50)
         const { error: lineErr } = await (supabase.from as any)('tb_lines').insert(batch)
         if (lineErr) { console.error('Line insert error:', lineErr); }
       }
 
-      // Update mapped count
       const autoMapped = linesData.filter(l => l.area_code !== null).length
       await (supabase.from as any)('tb_imports')
         .update({ mapped_count: autoMapped, status: autoMapped > 0 ? 'mapping' : 'draft' })
@@ -412,7 +481,6 @@ export function TBTab({ engagementId }: { engagementId: number }) {
     }
     setSelectedLines(new Set())
     setBulkArea('')
-    // Refresh mapped count
     if (activeImportId) {
       const mapped = lines.filter(l => l.area_code !== null).length
       await (supabase.from as any)('tb_imports')
@@ -466,6 +534,8 @@ export function TBTab({ engagementId }: { engagementId: number }) {
     return imp?.currency || 'GBP'
   }, [imports, activeImportId])
 
+  const pmThreshold = materiality?.performance_materiality || 0
+
   const leadsheet: LeadsheetRow[] = useMemo(() => {
     const grouped: Record<string, { balance: number; count: number }> = {}
     for (const line of lines) {
@@ -481,14 +551,80 @@ export function TBTab({ engagementId }: { engagementId: number }) {
         balance: data.balance,
         line_count: data.count,
         has_risks: activeRiskAreas.has(code),
+        is_scoped: scopedAreas.size === 0 || scopedAreas.has(code),
+        is_material: pmThreshold > 0 ? Math.abs(data.balance) >= pmThreshold : false,
       }))
       .sort((a, b) => a.area_name.localeCompare(b.area_name))
-  }, [lines, activeRiskAreas])
+  }, [lines, activeRiskAreas, scopedAreas, pmThreshold])
+
+  // Analytical review: CY vs PY movement per area
+  const analyticalReview: AnalyticalRow[] = useMemo(() => {
+    if (pyLines.length === 0) return []
+
+    const cyGrouped: Record<string, number> = {}
+    for (const line of lines) {
+      if (!line.area_code) continue
+      cyGrouped[line.area_code] = (cyGrouped[line.area_code] || 0) + Number(line.balance)
+    }
+
+    const pyGrouped: Record<string, number> = {}
+    for (const line of pyLines) {
+      if (!line.area_code) continue
+      pyGrouped[line.area_code] = (pyGrouped[line.area_code] || 0) + Number(line.balance)
+    }
+
+    const allAreas = new Set([...Object.keys(cyGrouped), ...Object.keys(pyGrouped)])
+
+    return Array.from(allAreas)
+      .filter(code => !ENTITY_AREAS.has(code))
+      .map(code => {
+        const cy = cyGrouped[code] || 0
+        const py = pyGrouped[code] || 0
+        const movement = cy - py
+        const pctChange = py !== 0 ? (movement / Math.abs(py)) * 100 : null
+
+        let isSignificant = false
+        let reason = ''
+        if (pmThreshold > 0 && Math.abs(movement) >= pmThreshold) {
+          isSignificant = true
+          reason = 'Movement exceeds performance materiality'
+        } else if (pctChange !== null && Math.abs(pctChange) > 10) {
+          isSignificant = true
+          reason = `${Math.abs(pctChange).toFixed(0)}% change exceeds 10% threshold`
+        } else if (py === 0 && cy !== 0) {
+          isSignificant = true
+          reason = 'New balance — not in prior year'
+        } else if (cy === 0 && py !== 0) {
+          isSignificant = true
+          reason = 'Balance cleared — was in prior year'
+        }
+
+        return {
+          area_code: code,
+          area_name: AREA_NAMES[code] || code,
+          cy_balance: cy,
+          py_balance: py,
+          movement,
+          pct_change: pctChange,
+          is_significant: isSignificant,
+          significance_reason: reason,
+        }
+      })
+      .sort((a, b) => Math.abs(b.movement) - Math.abs(a.movement))
+  }, [lines, pyLines, pmThreshold])
 
   const unmappedCount = lines.filter(l => !l.area_code).length
   const unmappedBalance = lines.filter(l => !l.area_code).reduce((sum, l) => sum + Number(l.balance), 0)
   const totalBalance = lines.reduce((sum, l) => sum + Number(l.balance), 0)
-  const riskGaps = leadsheet.filter(r => !r.has_risks && Math.abs(r.balance) > 0)
+  const riskGaps = leadsheet.filter(r =>
+    !r.has_risks &&
+    Math.abs(r.balance) > 0 &&
+    r.is_scoped &&
+    (pmThreshold === 0 || r.is_material)
+  )
+
+  const hasPY = imports.some(i => i.period_label === 'Prior Year')
+  const significantMovements = analyticalReview.filter(r => r.is_significant)
 
   /* ---- delete import ---- */
   const handleDeleteImport = async (importId: number) => {
@@ -920,101 +1056,346 @@ export function TBTab({ engagementId }: { engagementId: number }) {
             </div>
           )}
 
-          {/* Risk gap warnings */}
-          {riskGaps.length > 0 && (
+          {/* Sub-view toggle: Leadsheet | Analytical Review */}
+          <div style={{ display: 'flex', gap: 4, marginBottom: 16, background: 'var(--bg-card)', borderRadius: 8, padding: 4, width: 'fit-content' }}>
+            {(['leadsheet', 'analytical'] as const).map(sv => (
+              <button key={sv}
+                onClick={() => setSubView(sv)}
+                style={{
+                  padding: '6px 16px', fontSize: 13, borderRadius: 6, cursor: 'pointer',
+                  fontWeight: subView === sv ? 600 : 400,
+                  background: subView === sv ? 'var(--accent)' : 'transparent',
+                  color: subView === sv ? '#fff' : 'var(--fg-muted)',
+                  border: 'none',
+                }}>
+                {sv === 'leadsheet' ? 'Leadsheet' : 'Analytical Review (ISA 520)'}
+              </button>
+            ))}
+          </div>
+
+          {/* ---- Materiality cross-reference card ---- */}
+          {materiality && materiality.performance_materiality > 0 && subView === 'leadsheet' && (
             <div style={{
-              background: '#f59e0b15', border: '1px solid #f59e0b40', borderRadius: 8,
-              padding: 14, marginBottom: 16,
+              display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+              gap: 12, marginBottom: 16,
             }}>
-              <p style={{ fontSize: 13, fontWeight: 600, color: '#f59e0b', margin: '0 0 6px' }}>
-                ⚠ Risk Gap Analysis — {riskGaps.length} area{riskGaps.length > 1 ? 's' : ''} with balances but no active risks
-              </p>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {riskGaps.map(g => (
-                  <span key={g.area_code} style={{
-                    padding: '4px 10px', borderRadius: 4, fontSize: 12,
-                    background: '#f59e0b20', color: '#f59e0b',
-                  }}>
-                    {g.area_code} — {g.area_name} ({fmt(g.balance, activeCurrency)})
-                  </span>
-                ))}
+              <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
+                <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginBottom: 2 }}>Overall materiality</div>
+                <div style={{ fontSize: 16, fontWeight: 700, fontFamily: 'monospace', color: 'var(--accent)' }}>
+                  {fmt(materiality.overall_materiality, activeCurrency)}
+                </div>
+              </div>
+              <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
+                <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginBottom: 2 }}>Performance materiality</div>
+                <div style={{ fontSize: 16, fontWeight: 700, fontFamily: 'monospace', color: '#3b82f6' }}>
+                  {fmt(materiality.performance_materiality, activeCurrency)}
+                </div>
+              </div>
+              <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
+                <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginBottom: 2 }}>Trivial threshold</div>
+                <div style={{ fontSize: 16, fontWeight: 700, fontFamily: 'monospace', color: 'var(--fg-muted)' }}>
+                  {fmt(materiality.trivial_threshold, activeCurrency)}
+                </div>
+              </div>
+              <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
+                <div style={{ fontSize: 11, color: 'var(--fg-muted)', marginBottom: 2 }}>Material areas</div>
+                <div style={{ fontSize: 16, fontWeight: 700, color: '#f59e0b' }}>
+                  {leadsheet.filter(r => r.is_material).length} / {leadsheet.length}
+                </div>
               </div>
             </div>
           )}
 
-          {/* Leadsheet table */}
-          <div style={{ overflowX: 'auto', border: '1px solid var(--border)', borderRadius: 8 }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-              <thead>
-                <tr style={{ background: 'var(--bg-card)' }}>
-                  <th style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Area</th>
-                  <th style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Description</th>
-                  <th style={{ padding: '10px 12px', textAlign: 'right', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Balance</th>
-                  <th style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Accounts</th>
-                  <th style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Risk Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {leadsheet.map(row => (
-                  <tr key={row.area_code} style={{ borderBottom: '1px solid var(--border)' }}>
-                    <td style={{ padding: '8px 12px', fontWeight: 600, fontFamily: 'monospace' }}>{row.area_code}</td>
-                    <td style={{ padding: '8px 12px' }}>{row.area_name}</td>
-                    <td style={{
-                      padding: '8px 12px', textAlign: 'right', fontFamily: 'monospace', fontWeight: 600,
-                      color: row.balance < 0 ? '#ef4444' : 'var(--fg)',
-                    }}>
-                      {fmt(row.balance, activeCurrency)}
-                    </td>
-                    <td style={{ padding: '8px 12px', textAlign: 'center', color: 'var(--fg-muted)' }}>{row.line_count}</td>
-                    <td style={{ padding: '8px 12px', textAlign: 'center' }}>
-                      {row.has_risks ? (
-                        <span style={{ color: '#00c974', fontSize: 12 }}>✓ Risks active</span>
-                      ) : (
-                        <span style={{ color: '#f59e0b', fontSize: 12, fontWeight: 600 }}>⚠ No risks</span>
+          {/* ---- LEADSHEET SUB-VIEW ---- */}
+          {subView === 'leadsheet' && (
+            <>
+              {/* Risk gap warnings — now scoping-aware */}
+              {riskGaps.length > 0 && (
+                <div style={{
+                  background: '#f59e0b15', border: '1px solid #f59e0b40', borderRadius: 8,
+                  padding: 14, marginBottom: 16,
+                }}>
+                  <p style={{ fontSize: 13, fontWeight: 600, color: '#f59e0b', margin: '0 0 6px' }}>
+                    ⚠ Risk Gap Analysis — {riskGaps.length} scoped area{riskGaps.length > 1 ? 's' : ''} with {pmThreshold > 0 ? 'material ' : ''}balances but no active risks
+                  </p>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {riskGaps.map(g => (
+                      <span key={g.area_code} style={{
+                        padding: '4px 10px', borderRadius: 4, fontSize: 12,
+                        background: '#f59e0b20', color: '#f59e0b',
+                      }}>
+                        {g.area_code} — {g.area_name} ({fmt(g.balance, activeCurrency)})
+                      </span>
+                    ))}
+                  </div>
+                  <p style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 8, marginBottom: 0 }}>
+                    Navigate to the Risks tab to add library or custom risks for these areas.
+                  </p>
+                </div>
+              )}
+
+              {/* Leadsheet table — enhanced with materiality & scoping */}
+              <div style={{ overflowX: 'auto', border: '1px solid var(--border)', borderRadius: 8 }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ background: 'var(--bg-card)' }}>
+                      <th style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Area</th>
+                      <th style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Description</th>
+                      <th style={{ padding: '10px 12px', textAlign: 'right', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Balance</th>
+                      <th style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Accounts</th>
+                      {pmThreshold > 0 && (
+                        <th style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Materiality</th>
                       )}
-                    </td>
-                  </tr>
-                ))}
-                {leadsheet.length > 0 && (
-                  <tr style={{ background: 'var(--bg-card)', fontWeight: 700 }}>
-                    <td style={{ padding: '10px 12px' }} colSpan={2}>Total mapped</td>
-                    <td style={{ padding: '10px 12px', textAlign: 'right', fontFamily: 'monospace' }}>
-                      {fmt(leadsheet.reduce((s, r) => s + r.balance, 0), activeCurrency)}
-                    </td>
-                    <td style={{ padding: '10px 12px', textAlign: 'center' }}>
-                      {leadsheet.reduce((s, r) => s + r.line_count, 0)}
-                    </td>
-                    <td />
-                  </tr>
-                )}
-                {unmappedCount > 0 && (
-                  <tr style={{ color: 'var(--fg-muted)' }}>
-                    <td style={{ padding: '8px 12px' }} colSpan={2}>Unmapped accounts</td>
-                    <td style={{ padding: '8px 12px', textAlign: 'right', fontFamily: 'monospace' }}>
-                      {fmt(unmappedBalance, activeCurrency)}
-                    </td>
-                    <td style={{ padding: '8px 12px', textAlign: 'center' }}>{unmappedCount}</td>
-                    <td style={{ padding: '8px 12px', textAlign: 'center' }}>
-                      <button onClick={() => setView('area-map')}
-                        style={{ fontSize: 11, color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer', textDecoration: 'underline' }}>
-                        Map now
-                      </button>
-                    </td>
-                  </tr>
-                )}
-                {leadsheet.length === 0 && unmappedCount === 0 && (
-                  <tr>
-                    <td colSpan={5} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-muted)' }}>
-                      No trial balance imported yet
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+                      {scopedAreas.size > 0 && (
+                        <th style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Scoped</th>
+                      )}
+                      <th style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Risk Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {leadsheet.map(row => (
+                      <tr key={row.area_code} style={{
+                        borderBottom: '1px solid var(--border)',
+                        opacity: scopedAreas.size > 0 && !row.is_scoped ? 0.4 : 1,
+                      }}>
+                        <td style={{ padding: '8px 12px', fontWeight: 600, fontFamily: 'monospace' }}>{row.area_code}</td>
+                        <td style={{ padding: '8px 12px' }}>{row.area_name}</td>
+                        <td style={{
+                          padding: '8px 12px', textAlign: 'right', fontFamily: 'monospace', fontWeight: 600,
+                          color: row.balance < 0 ? '#ef4444' : 'var(--fg)',
+                        }}>
+                          {fmt(row.balance, activeCurrency)}
+                        </td>
+                        <td style={{ padding: '8px 12px', textAlign: 'center', color: 'var(--fg-muted)' }}>{row.line_count}</td>
+                        {pmThreshold > 0 && (
+                          <td style={{ padding: '8px 12px', textAlign: 'center' }}>
+                            {row.is_material ? (
+                              <span style={{ background: '#3b82f620', color: '#3b82f6', padding: '2px 8px', borderRadius: 4, fontSize: 11, fontWeight: 600 }}>
+                                Material
+                              </span>
+                            ) : Math.abs(row.balance) >= (materiality?.trivial_threshold || 0) ? (
+                              <span style={{ background: '#f59e0b15', color: '#f59e0b', padding: '2px 8px', borderRadius: 4, fontSize: 11 }}>
+                                Above trivial
+                              </span>
+                            ) : (
+                              <span style={{ color: 'var(--fg-muted)', fontSize: 11 }}>Trivial</span>
+                            )}
+                          </td>
+                        )}
+                        {scopedAreas.size > 0 && (
+                          <td style={{ padding: '8px 12px', textAlign: 'center' }}>
+                            {row.is_scoped ? (
+                              <span style={{ color: '#00c974', fontSize: 12 }}>✓</span>
+                            ) : (
+                              <span style={{ color: 'var(--fg-muted)', fontSize: 11 }}>Not scoped</span>
+                            )}
+                          </td>
+                        )}
+                        <td style={{ padding: '8px 12px', textAlign: 'center' }}>
+                          {row.has_risks ? (
+                            <span style={{ color: '#00c974', fontSize: 12 }}>✓ Risks active</span>
+                          ) : row.is_scoped && row.is_material ? (
+                            <span style={{ color: '#ef4444', fontSize: 12, fontWeight: 600 }}>✗ Needs risks</span>
+                          ) : (
+                            <span style={{ color: '#f59e0b', fontSize: 12 }}>⚠ No risks</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {leadsheet.length > 0 && (
+                      <tr style={{ background: 'var(--bg-card)', fontWeight: 700 }}>
+                        <td style={{ padding: '10px 12px' }} colSpan={2}>Total mapped</td>
+                        <td style={{ padding: '10px 12px', textAlign: 'right', fontFamily: 'monospace' }}>
+                          {fmt(leadsheet.reduce((s, r) => s + r.balance, 0), activeCurrency)}
+                        </td>
+                        <td style={{ padding: '10px 12px', textAlign: 'center' }}>
+                          {leadsheet.reduce((s, r) => s + r.line_count, 0)}
+                        </td>
+                        {pmThreshold > 0 && <td />}
+                        {scopedAreas.size > 0 && <td />}
+                        <td />
+                      </tr>
+                    )}
+                    {unmappedCount > 0 && (
+                      <tr style={{ color: 'var(--fg-muted)' }}>
+                        <td style={{ padding: '8px 12px' }} colSpan={2}>Unmapped accounts</td>
+                        <td style={{ padding: '8px 12px', textAlign: 'right', fontFamily: 'monospace' }}>
+                          {fmt(unmappedBalance, activeCurrency)}
+                        </td>
+                        <td style={{ padding: '8px 12px', textAlign: 'center' }}>{unmappedCount}</td>
+                        {pmThreshold > 0 && <td />}
+                        {scopedAreas.size > 0 && <td />}
+                        <td style={{ padding: '8px 12px', textAlign: 'center' }}>
+                          <button onClick={() => setView('area-map')}
+                            style={{ fontSize: 11, color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer', textDecoration: 'underline' }}>
+                            Map now
+                          </button>
+                        </td>
+                      </tr>
+                    )}
+                    {leadsheet.length === 0 && unmappedCount === 0 && (
+                      <tr>
+                        <td colSpan={pmThreshold > 0 ? 7 : 5} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-muted)' }}>
+                          No trial balance imported yet
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+
+          {/* ---- ANALYTICAL REVIEW SUB-VIEW ---- */}
+          {subView === 'analytical' && (
+            <div>
+              {!hasPY ? (
+                <div style={{
+                  background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8,
+                  padding: 32, textAlign: 'center',
+                }}>
+                  <div style={{ fontSize: 32, marginBottom: 12 }}>📈</div>
+                  <p style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>Import Prior Year to enable analytical review</p>
+                  <p style={{ color: 'var(--fg-muted)', fontSize: 13, marginBottom: 16 }}>
+                    Upload a Prior Year trial balance to auto-compute CY vs PY movements per ISA area, flag significant variances against performance materiality, and generate preliminary analytical review data.
+                  </p>
+                  <button
+                    onClick={() => {
+                      setPeriodLabel('Prior Year')
+                      if (fileInputRef.current) fileInputRef.current.click()
+                    }}
+                    style={{
+                      padding: '10px 20px', fontSize: 13, fontWeight: 600,
+                      background: 'var(--accent)', color: '#fff', border: 'none',
+                      borderRadius: 6, cursor: 'pointer',
+                    }}>
+                    Import Prior Year TB
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {/* Analytical review summary */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12, marginBottom: 16 }}>
+                    <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8, padding: 14 }}>
+                      <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 4 }}>Areas compared</div>
+                      <div style={{ fontSize: 20, fontWeight: 700 }}>{analyticalReview.length}</div>
+                    </div>
+                    <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8, padding: 14 }}>
+                      <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 4 }}>Significant movements</div>
+                      <div style={{ fontSize: 20, fontWeight: 700, color: significantMovements.length > 0 ? '#f59e0b' : '#00c974' }}>
+                        {significantMovements.length}
+                      </div>
+                    </div>
+                    {materiality && materiality.performance_materiality > 0 && (
+                      <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8, padding: 14 }}>
+                        <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 4 }}>PM threshold</div>
+                        <div style={{ fontSize: 16, fontWeight: 700, fontFamily: 'monospace', color: '#3b82f6' }}>
+                          {fmt(materiality.performance_materiality, activeCurrency)}
+                        </div>
+                      </div>
+                    )}
+                    <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8, padding: 14 }}>
+                      <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 4 }}>Significance criteria</div>
+                      <div style={{ fontSize: 12, color: 'var(--fg)' }}>
+                        Movement &gt; PM{pmThreshold > 0 ? '' : ' (not set)'}, or &gt;10% change
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Significant movements warning */}
+                  {significantMovements.length > 0 && (
+                    <div style={{
+                      background: '#f59e0b15', border: '1px solid #f59e0b40', borderRadius: 8,
+                      padding: 14, marginBottom: 16,
+                    }}>
+                      <p style={{ fontSize: 13, fontWeight: 600, color: '#f59e0b', margin: '0 0 6px' }}>
+                        ⚠ {significantMovements.length} significant movement{significantMovements.length > 1 ? 's' : ''} requiring explanation per ISA 520
+                      </p>
+                      <p style={{ fontSize: 12, color: 'var(--fg-muted)', margin: 0 }}>
+                        Document the expectation, variance explanation, and follow-up action in the Analytics tab.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Analytical review table */}
+                  <div style={{ overflowX: 'auto', border: '1px solid var(--border)', borderRadius: 8 }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                      <thead>
+                        <tr style={{ background: 'var(--bg-card)' }}>
+                          <th style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Area</th>
+                          <th style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Description</th>
+                          <th style={{ padding: '10px 12px', textAlign: 'right', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Current Year</th>
+                          <th style={{ padding: '10px 12px', textAlign: 'right', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Prior Year</th>
+                          <th style={{ padding: '10px 12px', textAlign: 'right', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Movement</th>
+                          <th style={{ padding: '10px 12px', textAlign: 'right', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>% Change</th>
+                          <th style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Significance</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {analyticalReview.map(row => (
+                          <tr key={row.area_code} style={{
+                            borderBottom: '1px solid var(--border)',
+                            background: row.is_significant ? '#f59e0b08' : undefined,
+                          }}>
+                            <td style={{ padding: '8px 12px', fontWeight: 600, fontFamily: 'monospace' }}>{row.area_code}</td>
+                            <td style={{ padding: '8px 12px' }}>{row.area_name}</td>
+                            <td style={{ padding: '8px 12px', textAlign: 'right', fontFamily: 'monospace' }}>
+                              {fmt(row.cy_balance, activeCurrency)}
+                            </td>
+                            <td style={{ padding: '8px 12px', textAlign: 'right', fontFamily: 'monospace', color: 'var(--fg-muted)' }}>
+                              {fmt(row.py_balance, activeCurrency)}
+                            </td>
+                            <td style={{
+                              padding: '8px 12px', textAlign: 'right', fontFamily: 'monospace', fontWeight: 600,
+                              color: row.movement < 0 ? '#ef4444' : row.movement > 0 ? '#00c974' : 'var(--fg-muted)',
+                            }}>
+                              {row.movement > 0 ? '+' : ''}{fmt(row.movement, activeCurrency)}
+                            </td>
+                            <td style={{
+                              padding: '8px 12px', textAlign: 'right', fontFamily: 'monospace',
+                              color: row.pct_change !== null && Math.abs(row.pct_change) > 10 ? '#f59e0b' : 'var(--fg-muted)',
+                            }}>
+                              {row.pct_change !== null
+                                ? `${row.pct_change > 0 ? '+' : ''}${row.pct_change.toFixed(1)}%`
+                                : 'N/A'}
+                            </td>
+                            <td style={{ padding: '8px 12px', textAlign: 'center' }}>
+                              {row.is_significant ? (
+                                <div>
+                                  <span style={{ color: '#f59e0b', fontSize: 12, fontWeight: 600 }}>⚠ Significant</span>
+                                  <div style={{ fontSize: 10, color: 'var(--fg-muted)', marginTop: 2 }}>{row.significance_reason}</div>
+                                </div>
+                              ) : (
+                                <span style={{ color: 'var(--fg-muted)', fontSize: 12 }}>—</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                        {analyticalReview.length > 0 && (
+                          <tr style={{ background: 'var(--bg-card)', fontWeight: 700 }}>
+                            <td style={{ padding: '10px 12px' }} colSpan={2}>Total</td>
+                            <td style={{ padding: '10px 12px', textAlign: 'right', fontFamily: 'monospace' }}>
+                              {fmt(analyticalReview.reduce((s, r) => s + r.cy_balance, 0), activeCurrency)}
+                            </td>
+                            <td style={{ padding: '10px 12px', textAlign: 'right', fontFamily: 'monospace', color: 'var(--fg-muted)' }}>
+                              {fmt(analyticalReview.reduce((s, r) => s + r.py_balance, 0), activeCurrency)}
+                            </td>
+                            <td style={{ padding: '10px 12px', textAlign: 'right', fontFamily: 'monospace' }}>
+                              {fmt(analyticalReview.reduce((s, r) => s + r.movement, 0), activeCurrency)}
+                            </td>
+                            <td colSpan={2} />
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
 
           {/* TB check: does the TB balance? */}
-          {lines.length > 0 && (
+          {lines.length > 0 && subView === 'leadsheet' && (
             <div style={{
               marginTop: 16, padding: 14, borderRadius: 8,
               background: Math.abs(totalBalance) < 0.01 ? '#00a86215' : '#ef444415',
