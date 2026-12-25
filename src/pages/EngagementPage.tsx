@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useState, useCallback } from 'react'
 import { useParams } from 'react-router-dom'
 import { useEngagement } from '@/hooks/useEngagements'
+import { StatusLifecycleBar } from '@/components/StatusLifecycleBar'
 import { AcceptanceTab } from '@/components/tabs/AcceptanceTab'
 import { SetupTab } from '@/components/tabs/SetupTab'
 import { MaterialityTab } from '@/components/tabs/MaterialityTab'
@@ -66,6 +67,12 @@ export function EngagementPage() {
   const engagementId = id ? parseInt(id, 10) : null
   const { engagement, loading } = useEngagement(engagementId)
   const [activeTab, setActiveTab] = useState<TabName>('acceptance')
+  const [engagementStatus, setEngagementStatus] = useState(engagement?.status || 'Setup')
+
+  // Keep local status in sync when engagement loads
+  const handleStatusChange = useCallback((newStatus: import('@/types/database').EngagementStatus) => {
+    setEngagementStatus(newStatus)
+  }, [])
 
   if (loading) {
     return <p style={{ color: 'var(--fg-muted)' }}>Loading engagement...</p>
@@ -85,6 +92,13 @@ export function EngagementPage() {
           Period end {new Date(engagement.period_end).toLocaleDateString('en-GB')}
         </p>
       </div>
+
+      {/* Status lifecycle bar */}
+      <StatusLifecycleBar
+        engagementId={engagement.id}
+        currentStatus={engagementStatus}
+        onStatusChange={handleStatusChange}
+      />
 
       {/* Tab bar */}
       <div style={{
