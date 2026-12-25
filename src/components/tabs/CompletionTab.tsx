@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useRealtimeSubscription } from '@/hooks/useRealtimeSubscription'
+import { fetchAllEngagementData, generatePDF, generateExcel } from '@/lib/generateAuditMemo'
 import type {
   EngagementCompletionResponse,
   LibraryCompletionItem,
@@ -18,7 +19,7 @@ interface Props {
   engagementId: number
 }
 
-type SubTab = 'checklist' | 'tcwg'
+type SubTab = 'checklist' | 'tcwg' | 'export'
 
 export function CompletionTab({ engagementId }: Props) {
   const [subTab, setSubTab] = useState<SubTab>('checklist')
@@ -26,6 +27,7 @@ export function CompletionTab({ engagementId }: Props) {
   const [tcwg, setTcwg] = useState<EngagementTCWG[]>([])
   const [loading, setLoading] = useState(true)
   const [showTcwgForm, setShowTcwgForm] = useState(false)
+  const [exporting, setExporting] = useState<'pdf' | 'excel' | null>(null)
   const [tcwgForm, setTcwgForm] = useState({
     communication_type: 'Significant findings' as TCWGCommunicationType,
     subject: '',
@@ -108,6 +110,21 @@ export function CompletionTab({ engagementId }: Props) {
     }).eq('id', id)
   }
 
+  async function handleExport(format: 'pdf' | 'excel') {
+    setExporting(format)
+    try {
+      const data = await fetchAllEngagementData(engagementId)
+      if (format === 'pdf') {
+        generatePDF(data)
+      } else {
+        generateExcel(data)
+      }
+    } catch (err: any) {
+      alert(`Export error: ${err.message}`)
+    }
+    setExporting(null)
+  }
+
   if (loading) return <p style={{ color: 'var(--fg-muted)' }}>Loading completion...</p>
 
   // Group checklist by category
@@ -132,6 +149,7 @@ export function CompletionTab({ engagementId }: Props) {
         {([
           { key: 'checklist' as SubTab, label: `Completion checklist (${answeredCount}/${responses.length})` },
           { key: 'tcwg' as SubTab, label: `TCWG communications (${tcwg.length})` },
+          { key: 'export' as SubTab, label: '📄 Export audit memo' },
         ]).map(t => (
           <button
             key={t.key}
@@ -327,6 +345,80 @@ export function CompletionTab({ engagementId }: Props) {
             </div>
           )}
         </>
+      )}
+
+      {/* EXPORT AUDIT MEMO */}
+      {subTab === 'export' && (
+        <div style={{ maxWidth: 720 }}>
+          <div className="card" style={{ padding: 32, textAlign: 'center', marginBottom: 24 }}>
+            <div style={{ fontSize: 48, marginBottom: 12 }}>📋</div>
+            <h3 style={{ marginBottom: 8 }}>Audit Planning & Summary Memo</h3>
+            <p style={{ color: 'var(--fg-muted)', fontSize: 14, marginBottom: 24, maxWidth: 500, margin: '0 auto 24px' }}>
+              Generate a comprehensive summary of all audit work from planning to conclusion.
+              Suitable for FRC, ICAEW, or peer firm quality reviews.
+            </p>
+
+            <div style={{ display: 'flex', gap: 16, justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button
+                className="btn btn-primary"
+                onClick={() => handleExport('pdf')}
+                disabled={exporting !== null}
+                style={{ padding: '12px 28px', fontSize: 14 }}
+              >
+                {exporting === 'pdf' ? 'Generating...' : '📕 Download PDF'}
+              </button>
+              <button
+                className="btn"
+                onClick={() => handleExport('excel')}
+                disabled={exporting !== null}
+                style={{ padding: '12px 28px', fontSize: 14, border: '1px solid var(--accent)', color: 'var(--accent)' }}
+              >
+                {exporting === 'excel' ? 'Generating...' : '📊 Download Excel'}
+              </button>
+            </div>
+          </div>
+
+          {/* What's included */}
+          <div className="card">
+            <h3 style={{ marginBottom: 16 }}>What's included</h3>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 13 }}>
+              {[
+                { num: '1', label: 'Engagement overview & team', isa: 'ISA 220' },
+                { num: '2', label: 'Materiality determination', isa: 'ISA 320' },
+                { num: '3', label: 'Planning memo & strategy', isa: 'ISA 300' },
+                { num: '4', label: 'Risk assessment summary', isa: 'ISA 315' },
+                { num: '5', label: 'Scoping & areas', isa: 'ISA 315' },
+                { num: '6', label: 'Trial balance & analytics', isa: 'ISA 520' },
+                { num: '7', label: 'Audit procedures performed', isa: 'ISA 330' },
+                { num: '8', label: 'Controls testing', isa: 'ISA 330' },
+                { num: '9', label: 'Substantive testing', isa: 'ISA 330' },
+                { num: '10', label: 'Sampling', isa: 'ISA 530' },
+                { num: '11', label: 'Misstatements schedule', isa: 'ISA 450' },
+                { num: '12', label: 'Completion & TCWG', isa: 'ISA 700/260' },
+                { num: '13', label: 'Area conclusions', isa: 'ISA 700' },
+              ].map(item => (
+                <div key={item.num} style={{
+                  display: 'flex', gap: 8, alignItems: 'center',
+                  padding: '6px 8px', borderRadius: 'var(--radius)',
+                  background: 'var(--bg-raised)',
+                }}>
+                  <span style={{
+                    width: 24, height: 24, borderRadius: '50%',
+                    background: 'var(--accent)', color: '#fff',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    fontSize: 11, fontWeight: 700, flexShrink: 0,
+                  }}>
+                    {item.num}
+                  </span>
+                  <div>
+                    <div style={{ fontWeight: 500 }}>{item.label}</div>
+                    <div style={{ fontSize: 11, color: 'var(--fg-muted)' }}>{item.isa}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )
