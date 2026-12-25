@@ -13,6 +13,7 @@
  *   - Scoping integration — only flags gaps for scoped-in areas
  *   - Analytical review (ISA 520) — CY vs PY movement per area
  *   - Risk register — surfaces gaps for action
+ *   - Misstatement adjustments (ISA 450) — adjusted balances reflect posted misstatements
  */
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
@@ -60,10 +61,18 @@ interface LeadsheetRow {
   area_code: string
   area_name: string
   balance: number
+  adjusted_balance: number
+  net_adjustment: number
   line_count: number
   has_risks: boolean
   is_scoped: boolean
   is_material: boolean
+}
+
+interface MisstatementAdjustment {
+  area_code: string
+  net_impact: number
+  corrected: boolean
 }
 
 interface AnalyticalRow {
@@ -227,6 +236,9 @@ export function TBTab({ engagementId }: { engagementId: number }) {
   const [pyLines, setPyLines] = useState<TBLine[]>([])
   const [pyImportId, setPyImportId] = useState<number | null>(null)
 
+  // Misstatement adjustments for adjusted balances (ISA 450)
+  const [misstatements, setMisstatements] = useState<MisstatementAdjustment[]>([])
+
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   /* ---- data fetching ---- */
@@ -297,6 +309,13 @@ export function TBTab({ engagementId }: { engagementId: number }) {
     }
   }, [engagementId])
 
+  const fetchMisstatements = useCallback(async () => {
+    const { data } = await (supabase.from as any)('engagement_misstatements')
+      .select('area_code, net_impact, corrected')
+      .eq('engagement_id', engagementId)
+    if (data) setMisstatements(data as MisstatementAdjustment[])
+  }, [engagementId])
+
   useEffect(() => {
     setLoading(true)
     Promise.all([
@@ -304,8 +323,9 @@ export function TBTab({ engagementId }: { engagementId: number }) {
       fetchRiskAreas(),
       fetchMateriality(),
       fetchScopedAreas(),
+      fetchMisstatements(),
     ]).then(() => setLoading(false))
-  }, [fetchImports, fetchRiskAreas, fetchMateriality, fetchScopedAreas])
+  }, [fetchImports, fetchRiskAreas, fetchMateriality, fetchScopedAreas, fetchMisstatements])
 
   // When imports load, go to right view & load PY if available
   useEffect(() => {
@@ -536,6 +556,19 @@ export function TBTab({ engagementId }: { engagementId: number }) {
 
   const pmThreshold = materiality?.performance_materiality || 0
 
+  // Group posted (corrected) misstatement adjustments by area
+  const misstatementsByArea = useMemo(() => {
+    const adj: Record<string, number> = {}
+    for (const m of misstatements) {
+      if (m.corrected && m.area_code) {
+        adj[m.area_code] = (adj[m.area_code] || 0) + Number(m.net_impact)
+      }
+    }
+    return adj
+  }, [misstatements])
+
+  const hasAdjustments = useMemo(() => Object.keys(misstatementsByArea).length > 0, [misstatementsByArea])
+
   const leadsheet: LeadsheetRow[] = useMemo(() => {
     const grouped: Record<string, { balance: number; count: number }> = {}
     for (const line of lines) {
@@ -545,17 +578,22 @@ export function TBTab({ engagementId }: { engagementId: number }) {
       grouped[line.area_code].count += 1
     }
     return Object.entries(grouped)
-      .map(([code, data]) => ({
-        area_code: code,
-        area_name: AREA_NAMES[code] || code,
-        balance: data.balance,
-        line_count: data.count,
-        has_risks: activeRiskAreas.has(code),
-        is_scoped: scopedAreas.size === 0 || scopedAreas.has(code),
-        is_material: pmThreshold > 0 ? Math.abs(data.balance) >= pmThreshold : false,
-      }))
+      .map(([code, data]) => {
+        const netAdj = misstatementsByArea[code] || 0
+        return {
+          area_code: code,
+          area_name: AREA_NAMES[code] || code,
+          balance: data.balance,
+          adjusted_balance: data.balance + netAdj,
+          net_adjustment: netAdj,
+          line_count: data.count,
+          has_risks: activeRiskAreas.has(code),
+          is_scoped: scopedAreas.size === 0 || scopedAreas.has(code),
+          is_material: pmThreshold > 0 ? Math.abs(data.balance) >= pmThreshold : false,
+        }
+      })
       .sort((a, b) => a.area_name.localeCompare(b.area_name))
-  }, [lines, activeRiskAreas, scopedAreas, pmThreshold])
+  }, [lines, activeRiskAreas, scopedAreas, pmThreshold, misstatementsByArea])
 
   // Analytical review: CY vs PY movement per area
   const analyticalReview: AnalyticalRow[] = useMemo(() => {
@@ -1142,6 +1180,12 @@ export function TBTab({ engagementId }: { engagementId: number }) {
                       <th style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Area</th>
                       <th style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Description</th>
                       <th style={{ padding: '10px 12px', textAlign: 'right', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Balance</th>
+                      {hasAdjustments && (
+                        <th style={{ padding: '10px 12px', textAlign: 'right', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Adjustment</th>
+                      )}
+                      {hasAdjustments && (
+                        <th style={{ padding: '10px 12px', textAlign: 'right', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Adjusted Balance</th>
+                      )}
                       <th style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Accounts</th>
                       {pmThreshold > 0 && (
                         <th style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Materiality</th>
@@ -1166,6 +1210,22 @@ export function TBTab({ engagementId }: { engagementId: number }) {
                         }}>
                           {fmt(row.balance, activeCurrency)}
                         </td>
+                        {hasAdjustments && (
+                          <td style={{
+                            padding: '8px 12px', textAlign: 'right', fontFamily: 'monospace', fontSize: 12,
+                            color: row.net_adjustment !== 0 ? '#f59e0b' : 'var(--fg-muted)',
+                          }}>
+                            {row.net_adjustment !== 0 ? fmt(row.net_adjustment, activeCurrency) : '—'}
+                          </td>
+                        )}
+                        {hasAdjustments && (
+                          <td style={{
+                            padding: '8px 12px', textAlign: 'right', fontFamily: 'monospace', fontWeight: 600,
+                            color: row.adjusted_balance < 0 ? '#ef4444' : 'var(--accent)',
+                          }}>
+                            {fmt(row.adjusted_balance, activeCurrency)}
+                          </td>
+                        )}
                         <td style={{ padding: '8px 12px', textAlign: 'center', color: 'var(--fg-muted)' }}>{row.line_count}</td>
                         {pmThreshold > 0 && (
                           <td style={{ padding: '8px 12px', textAlign: 'center' }}>
@@ -1208,6 +1268,16 @@ export function TBTab({ engagementId }: { engagementId: number }) {
                         <td style={{ padding: '10px 12px', textAlign: 'right', fontFamily: 'monospace' }}>
                           {fmt(leadsheet.reduce((s, r) => s + r.balance, 0), activeCurrency)}
                         </td>
+                        {hasAdjustments && (
+                          <td style={{ padding: '10px 12px', textAlign: 'right', fontFamily: 'monospace', color: '#f59e0b' }}>
+                            {fmt(leadsheet.reduce((s, r) => s + r.net_adjustment, 0), activeCurrency)}
+                          </td>
+                        )}
+                        {hasAdjustments && (
+                          <td style={{ padding: '10px 12px', textAlign: 'right', fontFamily: 'monospace', color: 'var(--accent)' }}>
+                            {fmt(leadsheet.reduce((s, r) => s + r.adjusted_balance, 0), activeCurrency)}
+                          </td>
+                        )}
                         <td style={{ padding: '10px 12px', textAlign: 'center' }}>
                           {leadsheet.reduce((s, r) => s + r.line_count, 0)}
                         </td>
@@ -1222,6 +1292,8 @@ export function TBTab({ engagementId }: { engagementId: number }) {
                         <td style={{ padding: '8px 12px', textAlign: 'right', fontFamily: 'monospace' }}>
                           {fmt(unmappedBalance, activeCurrency)}
                         </td>
+                        {hasAdjustments && <td />}
+                        {hasAdjustments && <td />}
                         <td style={{ padding: '8px 12px', textAlign: 'center' }}>{unmappedCount}</td>
                         {pmThreshold > 0 && <td />}
                         {scopedAreas.size > 0 && <td />}
@@ -1235,7 +1307,7 @@ export function TBTab({ engagementId }: { engagementId: number }) {
                     )}
                     {leadsheet.length === 0 && unmappedCount === 0 && (
                       <tr>
-                        <td colSpan={pmThreshold > 0 ? 7 : 5} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-muted)' }}>
+                        <td colSpan={4 + (hasAdjustments ? 2 : 0) + (pmThreshold > 0 ? 1 : 0) + (scopedAreas.size > 0 ? 1 : 0)} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-muted)' }}>
                           No trial balance imported yet
                         </td>
                       </tr>
