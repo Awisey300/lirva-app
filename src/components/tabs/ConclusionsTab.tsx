@@ -9,22 +9,18 @@ import type {
   ControlTest,
   EngagementControl,
 } from '@/types/database'
+import { AREA_NAMES } from '@/lib/audit-constants'
 
-const AREA_NAMES: Record<string, string> = {
-  CSH: 'Cash', REC: 'Receivables', INV: 'Inventory', PPE: 'PPE',
-  PAY: 'Payables', LON: 'Loans', PRV: 'Provisions', LEA: 'Leases',
-  EQY: 'Equity', REV: 'Revenue', PUR: 'Purchases', EXP: 'Expenses',
-  PRL: 'Payroll', TAX: 'Tax', GCN: 'Going concern', MOJ: 'Judgments',
-  RPT: 'Reporting', EST: 'Estimates',
-}
+
 
 const FS_GROUPS: Record<string, string[]> = {
-  Assets: ['CSH', 'REC', 'INV', 'PPE'],
-  Liabilities: ['PAY', 'LON', 'PRV', 'LEA'],
+  Assets: ['CSH', 'REC', 'INV', 'PPE', 'ITA'],
+  Liabilities: ['PAY', 'LON', 'PRV', 'LEA', 'DRV'],
   Equity: ['EQY'],
   'Revenue & Income': ['REV'],
-  Expenses: ['PUR', 'EXP', 'PRL', 'TAX'],
-  'Cross-cutting': ['GCN', 'MOJ', 'RPT', 'EST'],
+  Expenses: ['PUR', 'EXP', 'PRL', 'TAX', 'BNF'],
+  'Financial instruments': ['IVT', 'DRV', 'ICA', 'FX'],
+  'Entity-level': ['GCN', 'EST', 'GRP', 'FRP', 'RPR', 'LIT'],
 }
 
 interface Props { engagementId: number }

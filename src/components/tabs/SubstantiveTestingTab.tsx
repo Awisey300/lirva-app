@@ -7,16 +7,8 @@ import type {
   SubstantiveConclusion,
   SubstantiveTestStatus,
 } from '@/types/database'
+import { AREA_NAMES, ASSERTION_DEFS, CATEGORY_COLORS } from '@/lib/audit-constants'
 
-const AREA_NAMES: Record<string, string> = {
-  CSH: 'Cash', REC: 'Receivables', INV: 'Inventory', PPE: 'PPE',
-  PAY: 'Payables', LON: 'Loans', PRV: 'Provisions', LEA: 'Leases',
-  EQY: 'Equity', REV: 'Revenue', PUR: 'Purchases', EXP: 'Expenses',
-  PRL: 'Payroll', TAX: 'Tax', GCN: 'Going concern', MOJ: 'Judgments',
-  RPT: 'Reporting', EST: 'Estimates',
-}
-
-const ASSERTIONS = ['Existence', 'Completeness', 'Accuracy', 'Valuation', 'Rights & obligations', 'Presentation', 'Cut-off', 'Occurrence']
 
 interface Props { engagementId: number }
 
@@ -152,21 +144,22 @@ export function SubstantiveTestingTab({ engagementId }: Props) {
             <div>
               <label>Assertions covered</label>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                {ASSERTIONS.map(a => (
-                  <label key={a} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13, cursor: 'pointer' }}>
+                {ASSERTION_DEFS.map(a => (
+                  <label key={a.code} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13, cursor: 'pointer' }}>
                     <input
                       type="checkbox"
-                      checked={form.assertions_covered.includes(a)}
+                      checked={form.assertions_covered.includes(a.code)}
                       onChange={e => {
                         setForm(f => ({
                           ...f,
                           assertions_covered: e.target.checked
-                            ? [...f.assertions_covered, a]
-                            : f.assertions_covered.filter(x => x !== a),
+                            ? [...f.assertions_covered, a.code]
+                            : f.assertions_covered.filter(x => x !== a.code),
                         }))
                       }}
                     />
-                    {a}
+                    <span style={{ color: CATEGORY_COLORS[a.category] }}>{a.code}</span>
+                    <span style={{ color: 'var(--fg-muted)' }}>{a.label}</span>
                   </label>
                 ))}
               </div>
@@ -193,9 +186,12 @@ export function SubstantiveTestingTab({ engagementId }: Props) {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', gap: 12, marginBottom: 6 }}>
                     <div>
                       <span className="badge" style={{ marginRight: 4 }}>{t.test_type}</span>
-                      {t.assertions_covered?.map(a => (
-                        <span key={a} className="badge" style={{ marginRight: 2, fontSize: 10 }}>{a}</span>
-                      ))}
+                      {t.assertions_covered?.map(code => {
+                        const def = ASSERTION_DEFS.find(d => d.code === code)
+                        return (
+                          <span key={code} className="badge" style={{ marginRight: 2, fontSize: 10, borderColor: def ? CATEGORY_COLORS[def.category] : undefined, color: def ? CATEGORY_COLORS[def.category] : undefined }}>{code}</span>
+                        )
+                      })}
                     </div>
                     <select
                       value={t.status}

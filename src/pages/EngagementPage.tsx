@@ -15,6 +15,7 @@ import { RisksTab } from '@/components/tabs/RisksTab'
 import { SamplingTab } from '@/components/tabs/SamplingTab'
 import { ControlsTestingTab } from '@/components/tabs/ControlsTestingTab'
 import { SubstantiveTestingTab } from '@/components/tabs/SubstantiveTestingTab'
+import { ProceduresTab } from '@/components/tabs/ProceduresTab'
 import { ConclusionsTab } from '@/components/tabs/ConclusionsTab'
 
 type TabName =
@@ -26,6 +27,7 @@ type TabName =
   | 'timeline'
   | 'areas'
   | 'risks'
+  | 'procedures'
   | 'sampling'
   | 'controls'
   | 'substantive'
@@ -43,6 +45,7 @@ const TABS: { key: TabName; label: string }[] = [
   { key: 'timeline', label: 'Timeline' },
   { key: 'areas', label: 'Audit areas' },
   { key: 'risks', label: 'Risks' },
+  { key: 'procedures', label: 'Procedures' },
   { key: 'sampling', label: 'Sampling' },
   { key: 'controls', label: 'Controls' },
   { key: 'substantive', label: 'Substantive' },
@@ -116,6 +119,7 @@ export function EngagementPage() {
       {activeTab === 'timeline' && <TimelineTab engagementId={engagement.id} reportDate={engagement.report_date} />}
       {activeTab === 'areas' && <AuditAreasTab engagementId={engagement.id} />}
       {activeTab === 'risks' && <RisksTab engagementId={engagement.id} />}
+      {activeTab === 'procedures' && <ProceduresTab engagementId={engagement.id} />}
       {activeTab === 'sampling' && <SamplingTab engagementId={engagement.id} />}
       {activeTab === 'controls' && <ControlsTestingTab engagementId={engagement.id} />}
       {activeTab === 'substantive' && <SubstantiveTestingTab engagementId={engagement.id} />}

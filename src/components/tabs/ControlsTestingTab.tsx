@@ -12,14 +12,8 @@ import type {
   ControlTestConclusion,
   ControlTestStatus,
 } from '@/types/database'
+import { AREA_NAMES } from '@/lib/audit-constants'
 
-const AREA_NAMES: Record<string, string> = {
-  CSH: 'Cash', REC: 'Receivables', INV: 'Inventory', PPE: 'PPE',
-  PAY: 'Payables', LON: 'Loans', PRV: 'Provisions', LEA: 'Leases',
-  EQY: 'Equity', REV: 'Revenue', PUR: 'Purchases', EXP: 'Expenses',
-  PRL: 'Payroll', TAX: 'Tax', GCN: 'Going concern', MOJ: 'Judgments',
-  RPT: 'Reporting', EST: 'Estimates',
-}
 
 interface Props { engagementId: number }
 type SubTab = 'controls' | 'tests'
