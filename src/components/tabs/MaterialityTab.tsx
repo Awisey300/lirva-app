@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useRealtimeSubscription } from '@/hooks/useRealtimeSubscription'
+import { AttachmentsPanel } from '@/components/AttachmentsPanel'
 import type { EngagementMateriality, MaterialityBenchmark } from '@/types/database'
 
 interface Props {
@@ -280,10 +281,19 @@ export function MaterialityTab({ engagementId }: Props) {
       </div>
 
       {/* Save */}
-      <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 8 }}>
         <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
           {saving ? 'Saving...' : mat ? 'Save changes' : 'Set materiality'}
         </button>
+      </div>
+
+      {/* Attachments — materiality workpapers, calculation sheets, etc. */}
+      <div style={{ maxWidth: 720 }}>
+        <AttachmentsPanel
+          engagementId={engagementId}
+          tabRef="materiality"
+          label="Supporting documents"
+        />
       </div>
     </div>
   )

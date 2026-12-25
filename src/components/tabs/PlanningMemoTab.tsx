@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useRealtimeSubscription } from '@/hooks/useRealtimeSubscription'
+import { AttachmentsPanel } from '@/components/AttachmentsPanel'
 import type { EngagementPlanningMemo, PlanningMemoStatus } from '@/types/database'
 
 interface Props {
@@ -129,6 +130,13 @@ export function PlanningMemoTab({ engagementId }: Props) {
             </div>
           )}
         </div>
+
+        {/* Attachments — planning memos, strategy documents, etc. */}
+        <AttachmentsPanel
+          engagementId={engagementId}
+          tabRef="planning-memo"
+          label="Supporting documents"
+        />
       </div>
     </div>
   )
