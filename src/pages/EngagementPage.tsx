@@ -18,6 +18,7 @@ import { ControlsTestingTab } from '@/components/tabs/ControlsTestingTab'
 import { SubstantiveTestingTab } from '@/components/tabs/SubstantiveTestingTab'
 import { ProceduresTab } from '@/components/tabs/ProceduresTab'
 import { ConclusionsTab } from '@/components/tabs/ConclusionsTab'
+import { ReviewNotesTab } from '@/components/tabs/ReviewNotesTab'
 
 type TabName =
   | 'acceptance'
@@ -35,6 +36,7 @@ type TabName =
   | 'substantive'
   | 'conclusions'
   | 'misstatements'
+  | 'review-notes'
   | 'completion'
   | 'workspaces'
 
@@ -54,6 +56,7 @@ const TABS: { key: TabName; label: string }[] = [
   { key: 'substantive', label: 'Substantive' },
   { key: 'conclusions', label: 'Conclusions' },
   { key: 'misstatements', label: 'Misstatements' },
+  { key: 'review-notes', label: 'Review notes' },
   { key: 'completion', label: 'Completion' },
   { key: 'workspaces', label: 'Workspaces' },
 ]
@@ -129,6 +132,7 @@ export function EngagementPage() {
       {activeTab === 'substantive' && <SubstantiveTestingTab engagementId={engagement.id} />}
       {activeTab === 'conclusions' && <ConclusionsTab engagementId={engagement.id} />}
       {activeTab === 'misstatements' && <MisstatementsTab engagementId={engagement.id} />}
+      {activeTab === 'review-notes' && <ReviewNotesTab engagementId={engagement.id} />}
       {activeTab === 'completion' && <CompletionTab engagementId={engagement.id} />}
       {activeTab === 'workspaces' && <WorkspacesTab engagementId={engagement.id} />}
     </div>
