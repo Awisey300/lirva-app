@@ -1,0 +1,1029 @@
+/**
+ * TBTab.tsx — Trial Balance & Leadsheet Engine
+ *
+ * Workflow:
+ *   1. Upload CSV → parse columns
+ *   2. Map CSV columns to account_code / account_name / balance
+ *   3. Map each account line to an ISA area (CSH, REC, etc.)
+ *   4. View leadsheet per area (grouped totals)
+ *   5. Risk gap analysis — areas with balances but no active risks
+ */
+
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { supabase } from '@/lib/supabase'
+import { AREA_NAMES, ENTITY_AREAS } from '@/lib/audit-constants'
+
+/* ------------------------------------------------------------------ */
+/*  Types                                                              */
+/* ------------------------------------------------------------------ */
+
+interface TBImport {
+  id: number
+  engagement_id: number
+  period_label: string
+  year_end_date: string | null
+  currency: string
+  file_name: string
+  row_count: number
+  mapped_count: number
+  status: string
+  imported_by: string
+  imported_at: string
+}
+
+interface TBLine {
+  id: number
+  import_id: number
+  engagement_id: number
+  account_code: string
+  account_name: string
+  balance: number
+  area_code: string | null
+  mapped_by: string | null
+  mapped_at: string | null
+}
+
+interface ParsedRow {
+  account_code: string
+  account_name: string
+  balance: number
+}
+
+interface LeadsheetRow {
+  area_code: string
+  area_name: string
+  balance: number
+  line_count: number
+  has_risks: boolean
+}
+
+type View = 'upload' | 'column-map' | 'area-map' | 'leadsheet'
+
+/* ------------------------------------------------------------------ */
+/*  Constants                                                          */
+/* ------------------------------------------------------------------ */
+
+// Only account-level areas get TB mapping (entity areas don't map to TB)
+const MAPPABLE_AREAS = Object.entries(AREA_NAMES)
+  .filter(([code]) => !ENTITY_AREAS.has(code))
+  .sort(([, a], [, b]) => a.localeCompare(b))
+
+// Auto-suggest keywords for area mapping
+const AREA_KEYWORDS: Record<string, string[]> = {
+  CSH: ['cash', 'bank', 'petty cash', 'current account', 'deposit', 'savings'],
+  REC: ['receivable', 'debtor', 'trade debtor', 'accrued income', 'prepayment', 'prepaid'],
+  INV: ['inventory', 'stock', 'work in progress', 'wip', 'raw material', 'finished good'],
+  PPE: ['property', 'plant', 'equipment', 'fixture', 'fitting', 'motor vehicle', 'land', 'building', 'depreciation', 'accumulated dep'],
+  PAY: ['payable', 'creditor', 'trade creditor', 'accrual', 'accrued expense', 'accrued liab'],
+  LON: ['loan', 'borrowing', 'overdraft', 'mortgage', 'finance lease', 'debt'],
+  PRV: ['provision', 'warranty', 'restructuring', 'contingent'],
+  LEA: ['lease', 'right-of-use', 'rou', 'ifrs 16', 'operating lease'],
+  EQY: ['equity', 'share capital', 'retained earning', 'reserve', 'dividend', 'share premium'],
+  REV: ['revenue', 'sales', 'turnover', 'income', 'fee income', 'commission income'],
+  PUR: ['purchase', 'cost of sale', 'cost of good', 'cogs', 'direct cost'],
+  EXP: ['expense', 'overhead', 'admin', 'general expense', 'office cost', 'professional fee', 'insurance', 'rent expense', 'utility', 'telephone', 'travel', 'entertainment'],
+  PRL: ['payroll', 'salary', 'salaries', 'wages', 'pension', 'employer nic', 'national insurance', 'staff cost', 'bonus'],
+  TAX: ['tax', 'corporation tax', 'vat', 'income tax', 'deferred tax', 'current tax'],
+  IVT: ['investment', 'financial instrument', 'bond', 'security', 'securities', 'derivative'],
+  DRV: ['deferred revenue', 'contract liability', 'unearned', 'advance received'],
+  ICA: ['intercompany', 'inter-company', 'related company', 'group receivable', 'group payable'],
+  BNF: ['employee benefit', 'pension fund', 'retirement', 'gratuity', 'defined benefit', 'defined contribution'],
+  ITA: ['intangible', 'goodwill', 'patent', 'trademark', 'software', 'licence', 'license', 'amortisation', 'amortization'],
+}
+
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  GBP: '£', USD: '$', EUR: '€', NGN: '₦', JPY: '¥', CAD: 'C$', AUD: 'A$',
+}
+
+/* ------------------------------------------------------------------ */
+/*  Helpers                                                            */
+/* ------------------------------------------------------------------ */
+
+function fmt(value: number, currency: string = 'GBP'): string {
+  const sym = CURRENCY_SYMBOLS[currency] || currency + ' '
+  const abs = Math.abs(value)
+  const formatted = abs.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  return value < 0 ? `(${sym}${formatted})` : `${sym}${formatted}`
+}
+
+function suggestArea(accountName: string): string | null {
+  const lower = accountName.toLowerCase()
+  for (const [area, keywords] of Object.entries(AREA_KEYWORDS)) {
+    if (keywords.some(kw => lower.includes(kw))) return area
+  }
+  return null
+}
+
+function parseCSV(text: string): { headers: string[]; rows: string[][] } {
+  const lines = text.split(/\r?\n/).filter(l => l.trim())
+  if (lines.length === 0) return { headers: [], rows: [] }
+
+  const parseLine = (line: string): string[] => {
+    const result: string[] = []
+    let current = ''
+    let inQuotes = false
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i]
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') { current += '"'; i++ }
+        else inQuotes = !inQuotes
+      } else if (ch === ',' && !inQuotes) {
+        result.push(current.trim())
+        current = ''
+      } else {
+        current += ch
+      }
+    }
+    result.push(current.trim())
+    return result
+  }
+
+  const headers = parseLine(lines[0])
+  const rows = lines.slice(1).map(parseLine).filter(r => r.some(c => c !== ''))
+  return { headers, rows }
+}
+
+function parseNumber(val: string): number {
+  if (!val || val.trim() === '' || val === '-') return 0
+  // Handle accounting format: (1,234.56) → -1234.56
+  let clean = val.replace(/[£$€₦¥,\s]/g, '')
+  if (clean.startsWith('(') && clean.endsWith(')')) {
+    clean = '-' + clean.slice(1, -1)
+  }
+  const num = parseFloat(clean)
+  return isNaN(num) ? 0 : num
+}
+
+
+/* ================================================================== */
+/*  COMPONENT                                                          */
+/* ================================================================== */
+
+export function TBTab({ engagementId }: { engagementId: number }) {
+  /* ---- state ---- */
+  const [view, setView] = useState<View>('upload')
+  const [imports, setImports] = useState<TBImport[]>([])
+  const [activeImportId, setActiveImportId] = useState<number | null>(null)
+  const [lines, setLines] = useState<TBLine[]>([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+
+  // Upload / column-mapping state
+  const [csvHeaders, setCsvHeaders] = useState<string[]>([])
+  const [csvRows, setCsvRows] = useState<string[][]>([])
+  const [colCode, setColCode] = useState<number>(0)
+  const [colName, setColName] = useState<number>(1)
+  const [colBalance, setColBalance] = useState<number>(2)
+  const [colDebit, setColDebit] = useState<number | null>(null)
+  const [colCredit, setColCredit] = useState<number | null>(null)
+  const [useDebitCredit, setUseDebitCredit] = useState(false)
+  const [periodLabel, setPeriodLabel] = useState('Current Year')
+  const [currency, setCurrency] = useState('GBP')
+  const [fileName, setFileName] = useState('')
+
+  // Area-mapping state
+  const [areaFilter, setAreaFilter] = useState<string>('all')
+  const [searchTerm, setSearchTerm] = useState('')
+  const [selectedLines, setSelectedLines] = useState<Set<number>>(new Set())
+  const [bulkArea, setBulkArea] = useState('')
+
+  // Risk data for gap analysis
+  const [activeRiskAreas, setActiveRiskAreas] = useState<Set<string>>(new Set())
+
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  /* ---- data fetching ---- */
+  const fetchImports = useCallback(async () => {
+    const { data } = await (supabase.from as any)('tb_imports')
+      .select('*')
+      .eq('engagement_id', engagementId)
+      .order('imported_at', { ascending: false })
+    if (data) setImports(data)
+  }, [engagementId])
+
+  const fetchLines = useCallback(async (importId: number) => {
+    const { data } = await (supabase.from as any)('tb_lines')
+      .select('*')
+      .eq('import_id', importId)
+      .order('account_code')
+    if (data) setLines(data)
+  }, [])
+
+  const fetchRiskAreas = useCallback(async () => {
+    // Get areas from library risks (via engagement_areas minus exclusions)
+    const { data: libRisks } = await (supabase.from as any)('library_risks')
+      .select('area_code')
+    const { data: exclusions } = await (supabase.from as any)('engagement_exclusions')
+      .select('risk_id')
+      .eq('engagement_id', engagementId)
+    const { data: customRisks } = await (supabase.from as any)('engagement_custom_risks')
+      .select('area_code')
+      .eq('engagement_id', engagementId)
+
+    const excludedIds = new Set((exclusions || []).map((e: any) => e.risk_id))
+    const areas = new Set<string>()
+
+    if (libRisks) {
+      for (const r of libRisks) {
+        if (!excludedIds.has(r.risk_id) && r.area_code) areas.add(r.area_code)
+      }
+    }
+    if (customRisks) {
+      for (const r of customRisks) {
+        if (r.area_code) areas.add(r.area_code)
+      }
+    }
+    setActiveRiskAreas(areas)
+  }, [engagementId])
+
+  useEffect(() => {
+    setLoading(true)
+    Promise.all([fetchImports(), fetchRiskAreas()]).then(() => setLoading(false))
+  }, [fetchImports, fetchRiskAreas])
+
+  // When imports load, go to right view
+  useEffect(() => {
+    if (imports.length > 0 && view === 'upload') {
+      setActiveImportId(imports[0].id)
+      fetchLines(imports[0].id)
+      setView('leadsheet')
+    }
+  }, [imports, view, fetchLines])
+
+  /* ---- CSV upload ---- */
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setFileName(file.name)
+
+    const reader = new FileReader()
+    reader.onload = (evt) => {
+      const text = evt.target?.result as string
+      const { headers, rows } = parseCSV(text)
+      setCsvHeaders(headers)
+      setCsvRows(rows)
+
+      // Auto-detect columns
+      const lowerHeaders = headers.map(h => h.toLowerCase())
+      const codeIdx = lowerHeaders.findIndex(h => h.includes('code') || h.includes('account no') || h.includes('acc no') || h.includes('nominal'))
+      const nameIdx = lowerHeaders.findIndex(h => h.includes('name') || h.includes('description') || h.includes('account'))
+      const balIdx = lowerHeaders.findIndex(h => h.includes('balance') || h.includes('amount') || h.includes('total'))
+      const debIdx = lowerHeaders.findIndex(h => h.includes('debit'))
+      const credIdx = lowerHeaders.findIndex(h => h.includes('credit'))
+
+      if (codeIdx >= 0) setColCode(codeIdx)
+      if (nameIdx >= 0 && nameIdx !== codeIdx) setColName(nameIdx)
+      else if (codeIdx >= 0) setColName(codeIdx === 0 ? 1 : 0)
+
+      if (debIdx >= 0 && credIdx >= 0) {
+        setUseDebitCredit(true)
+        setColDebit(debIdx)
+        setColCredit(credIdx)
+      } else if (balIdx >= 0) {
+        setColBalance(balIdx)
+        setUseDebitCredit(false)
+      }
+
+      setView('column-map')
+    }
+    reader.readAsText(file)
+  }
+
+  /* ---- parse & save to Supabase ---- */
+  const handleImport = async () => {
+    setSaving(true)
+    try {
+      // Parse rows using selected columns
+      const parsed: ParsedRow[] = csvRows.map(row => {
+        const code = row[colCode] || ''
+        const name = row[colName] || ''
+        let balance: number
+        if (useDebitCredit && colDebit !== null && colCredit !== null) {
+          balance = parseNumber(row[colDebit]) - parseNumber(row[colCredit])
+        } else {
+          balance = parseNumber(row[colBalance])
+        }
+        return { account_code: code, account_name: name, balance }
+      }).filter(r => r.account_code.trim() !== '')
+
+      // Check for existing import with same period
+      const existing = imports.find(i => i.period_label === periodLabel)
+      if (existing) {
+        // Delete existing and re-import
+        await (supabase.from as any)('tb_lines').delete().eq('import_id', existing.id)
+        await (supabase.from as any)('tb_imports').delete().eq('id', existing.id)
+      }
+
+      // Create import record
+      const { data: imp, error: impErr } = await (supabase.from as any)('tb_imports')
+        .insert({
+          engagement_id: engagementId,
+          period_label: periodLabel,
+          currency,
+          file_name: fileName,
+          row_count: parsed.length,
+          mapped_count: 0,
+          status: 'draft',
+          imported_by: 'current_user',
+        })
+        .select()
+        .single()
+
+      if (impErr || !imp) { alert('Failed to create import: ' + (impErr?.message || 'unknown')); return }
+
+      // Auto-suggest area codes
+      const linesData = parsed.map(r => ({
+        import_id: imp.id,
+        engagement_id: engagementId,
+        account_code: r.account_code,
+        account_name: r.account_name,
+        balance: r.balance,
+        area_code: suggestArea(r.account_name),
+        mapped_by: suggestArea(r.account_name) ? 'auto' : null,
+        mapped_at: suggestArea(r.account_name) ? new Date().toISOString() : null,
+      }))
+
+      // Insert in batches of 50
+      for (let i = 0; i < linesData.length; i += 50) {
+        const batch = linesData.slice(i, i + 50)
+        const { error: lineErr } = await (supabase.from as any)('tb_lines').insert(batch)
+        if (lineErr) { console.error('Line insert error:', lineErr); }
+      }
+
+      // Update mapped count
+      const autoMapped = linesData.filter(l => l.area_code !== null).length
+      await (supabase.from as any)('tb_imports')
+        .update({ mapped_count: autoMapped, status: autoMapped > 0 ? 'mapping' : 'draft' })
+        .eq('id', imp.id)
+
+      await fetchImports()
+      setActiveImportId(imp.id)
+      await fetchLines(imp.id)
+      setView('area-map')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /* ---- area mapping actions ---- */
+  const updateLineArea = async (lineId: number, areaCode: string | null) => {
+    await (supabase.from as any)('tb_lines')
+      .update({
+        area_code: areaCode,
+        mapped_by: areaCode ? 'manual' : null,
+        mapped_at: areaCode ? new Date().toISOString() : null,
+      })
+      .eq('id', lineId)
+    setLines(prev => prev.map(l => l.id === lineId ? { ...l, area_code: areaCode } : l))
+  }
+
+  const handleBulkMap = async () => {
+    if (!bulkArea || selectedLines.size === 0) return
+    setSaving(true)
+    const ids = Array.from(selectedLines)
+    for (const id of ids) {
+      await updateLineArea(id, bulkArea || null)
+    }
+    setSelectedLines(new Set())
+    setBulkArea('')
+    // Refresh mapped count
+    if (activeImportId) {
+      const mapped = lines.filter(l => l.area_code !== null).length
+      await (supabase.from as any)('tb_imports')
+        .update({ mapped_count: mapped })
+        .eq('id', activeImportId)
+    }
+    setSaving(false)
+  }
+
+  const handleAutoSuggestAll = async () => {
+    setSaving(true)
+    const unmapped = lines.filter(l => !l.area_code)
+    for (const line of unmapped) {
+      const suggestion = suggestArea(line.account_name)
+      if (suggestion) {
+        await updateLineArea(line.id, suggestion)
+      }
+    }
+    setSaving(false)
+  }
+
+  const finaliseMapping = async () => {
+    if (!activeImportId) return
+    const mapped = lines.filter(l => l.area_code !== null).length
+    await (supabase.from as any)('tb_imports')
+      .update({ mapped_count: mapped, status: 'complete' })
+      .eq('id', activeImportId)
+    await fetchImports()
+    setView('leadsheet')
+  }
+
+  /* ---- computed data ---- */
+  const filteredLines = useMemo(() => {
+    let result = lines
+    if (areaFilter === 'unmapped') result = result.filter(l => !l.area_code)
+    else if (areaFilter === 'mapped') result = result.filter(l => !!l.area_code)
+    else if (areaFilter !== 'all') result = result.filter(l => l.area_code === areaFilter)
+
+    if (searchTerm) {
+      const lower = searchTerm.toLowerCase()
+      result = result.filter(l =>
+        l.account_code.toLowerCase().includes(lower) ||
+        l.account_name.toLowerCase().includes(lower)
+      )
+    }
+    return result
+  }, [lines, areaFilter, searchTerm])
+
+  const activeCurrency = useMemo(() => {
+    const imp = imports.find(i => i.id === activeImportId)
+    return imp?.currency || 'GBP'
+  }, [imports, activeImportId])
+
+  const leadsheet: LeadsheetRow[] = useMemo(() => {
+    const grouped: Record<string, { balance: number; count: number }> = {}
+    for (const line of lines) {
+      if (!line.area_code) continue
+      if (!grouped[line.area_code]) grouped[line.area_code] = { balance: 0, count: 0 }
+      grouped[line.area_code].balance += Number(line.balance)
+      grouped[line.area_code].count += 1
+    }
+    return Object.entries(grouped)
+      .map(([code, data]) => ({
+        area_code: code,
+        area_name: AREA_NAMES[code] || code,
+        balance: data.balance,
+        line_count: data.count,
+        has_risks: activeRiskAreas.has(code),
+      }))
+      .sort((a, b) => a.area_name.localeCompare(b.area_name))
+  }, [lines, activeRiskAreas])
+
+  const unmappedCount = lines.filter(l => !l.area_code).length
+  const unmappedBalance = lines.filter(l => !l.area_code).reduce((sum, l) => sum + Number(l.balance), 0)
+  const totalBalance = lines.reduce((sum, l) => sum + Number(l.balance), 0)
+  const riskGaps = leadsheet.filter(r => !r.has_risks && Math.abs(r.balance) > 0)
+
+  /* ---- delete import ---- */
+  const handleDeleteImport = async (importId: number) => {
+    if (!confirm('Delete this TB import? All lines and mappings will be lost.')) return
+    await (supabase.from as any)('tb_lines').delete().eq('import_id', importId)
+    await (supabase.from as any)('tb_imports').delete().eq('id', importId)
+    if (activeImportId === importId) {
+      setActiveImportId(null)
+      setLines([])
+    }
+    await fetchImports()
+    if (imports.length <= 1) setView('upload')
+  }
+
+  /* ================================================================ */
+  /*  RENDER                                                           */
+  /* ================================================================ */
+
+  if (loading) return <p style={{ color: 'var(--fg-muted)' }}>Loading trial balance…</p>
+
+  return (
+    <div>
+      {/* ---- Header ---- */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+        <div>
+          <h2 style={{ margin: 0, fontSize: 18 }}>Trial Balance</h2>
+          <p style={{ color: 'var(--fg-muted)', fontSize: 13, margin: '4px 0 0' }}>
+            Import, map accounts to ISA areas, and generate leadsheets
+          </p>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          {view !== 'upload' && view !== 'column-map' && (
+            <button
+              onClick={() => { if (fileInputRef.current) fileInputRef.current.click() }}
+              style={{
+                padding: '8px 16px', fontSize: 13, fontWeight: 600,
+                background: 'var(--accent)', color: '#fff', border: 'none',
+                borderRadius: 6, cursor: 'pointer',
+              }}
+            >
+              + Import TB
+            </button>
+          )}
+          {view === 'area-map' && (
+            <button
+              onClick={() => setView('leadsheet')}
+              style={{
+                padding: '8px 16px', fontSize: 13, fontWeight: 600,
+                background: 'transparent', color: 'var(--accent)',
+                border: '1px solid var(--accent)', borderRadius: 6, cursor: 'pointer',
+              }}
+            >
+              View Leadsheet
+            </button>
+          )}
+          {view === 'leadsheet' && activeImportId && (
+            <button
+              onClick={() => setView('area-map')}
+              style={{
+                padding: '8px 16px', fontSize: 13, fontWeight: 600,
+                background: 'transparent', color: 'var(--accent)',
+                border: '1px solid var(--accent)', borderRadius: 6, cursor: 'pointer',
+              }}
+            >
+              Edit Mappings
+            </button>
+          )}
+        </div>
+      </div>
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".csv"
+        onChange={handleFileUpload}
+        style={{ display: 'none' }}
+      />
+
+      {/* ---- UPLOAD VIEW ---- */}
+      {view === 'upload' && imports.length === 0 && (
+        <div style={{
+          border: '2px dashed var(--border)', borderRadius: 12, padding: 48,
+          textAlign: 'center', cursor: 'pointer',
+        }}
+          onClick={() => { if (fileInputRef.current) fileInputRef.current.click() }}
+        >
+          <div style={{ fontSize: 40, marginBottom: 12 }}>📊</div>
+          <p style={{ fontSize: 16, fontWeight: 600, marginBottom: 4 }}>Import Trial Balance</p>
+          <p style={{ color: 'var(--fg-muted)', fontSize: 13 }}>
+            Upload a CSV file exported from your accounting software
+          </p>
+          <p style={{ color: 'var(--fg-muted)', fontSize: 12, marginTop: 8 }}>
+            Supported: Xero, Sage, QuickBooks, any standard CSV with account code, name and balance columns
+          </p>
+        </div>
+      )}
+
+      {/* ---- COLUMN MAPPING VIEW ---- */}
+      {view === 'column-map' && csvHeaders.length > 0 && (
+        <div style={{
+          background: 'var(--bg-card)', border: '1px solid var(--border)',
+          borderRadius: 8, padding: 20,
+        }}>
+          <h3 style={{ margin: '0 0 16px', fontSize: 15 }}>Map CSV Columns</h3>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
+            <label style={{ fontSize: 13 }}>
+              <span style={{ display: 'block', marginBottom: 4, fontWeight: 600 }}>Period</span>
+              <select value={periodLabel} onChange={e => setPeriodLabel(e.target.value)}
+                style={{ width: '100%', padding: 8, borderRadius: 6, background: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--border)' }}>
+                <option value="Current Year">Current Year</option>
+                <option value="Prior Year">Prior Year</option>
+              </select>
+            </label>
+            <label style={{ fontSize: 13 }}>
+              <span style={{ display: 'block', marginBottom: 4, fontWeight: 600 }}>Currency</span>
+              <select value={currency} onChange={e => setCurrency(e.target.value)}
+                style={{ width: '100%', padding: 8, borderRadius: 6, background: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--border)' }}>
+                {Object.keys(CURRENCY_SYMBOLS).map(c => (
+                  <option key={c} value={c}>{c} ({CURRENCY_SYMBOLS[c]})</option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12, marginBottom: 16 }}>
+            <label style={{ fontSize: 13 }}>
+              <span style={{ display: 'block', marginBottom: 4, fontWeight: 600 }}>Account Code column</span>
+              <select value={colCode} onChange={e => setColCode(Number(e.target.value))}
+                style={{ width: '100%', padding: 8, borderRadius: 6, background: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--border)' }}>
+                {csvHeaders.map((h, i) => <option key={i} value={i}>{h}</option>)}
+              </select>
+            </label>
+            <label style={{ fontSize: 13 }}>
+              <span style={{ display: 'block', marginBottom: 4, fontWeight: 600 }}>Account Name column</span>
+              <select value={colName} onChange={e => setColName(Number(e.target.value))}
+                style={{ width: '100%', padding: 8, borderRadius: 6, background: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--border)' }}>
+                {csvHeaders.map((h, i) => <option key={i} value={i}>{h}</option>)}
+              </select>
+            </label>
+            <label style={{ fontSize: 13 }}>
+              <span style={{ display: 'block', marginBottom: 4, fontWeight: 600 }}>Balance type</span>
+              <select
+                value={useDebitCredit ? 'dc' : 'bal'}
+                onChange={e => setUseDebitCredit(e.target.value === 'dc')}
+                style={{ width: '100%', padding: 8, borderRadius: 6, background: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--border)' }}>
+                <option value="bal">Single balance column</option>
+                <option value="dc">Separate debit / credit columns</option>
+              </select>
+            </label>
+          </div>
+
+          {useDebitCredit ? (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
+              <label style={{ fontSize: 13 }}>
+                <span style={{ display: 'block', marginBottom: 4, fontWeight: 600 }}>Debit column</span>
+                <select value={colDebit ?? 0} onChange={e => setColDebit(Number(e.target.value))}
+                  style={{ width: '100%', padding: 8, borderRadius: 6, background: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--border)' }}>
+                  {csvHeaders.map((h, i) => <option key={i} value={i}>{h}</option>)}
+                </select>
+              </label>
+              <label style={{ fontSize: 13 }}>
+                <span style={{ display: 'block', marginBottom: 4, fontWeight: 600 }}>Credit column</span>
+                <select value={colCredit ?? 0} onChange={e => setColCredit(Number(e.target.value))}
+                  style={{ width: '100%', padding: 8, borderRadius: 6, background: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--border)' }}>
+                  {csvHeaders.map((h, i) => <option key={i} value={i}>{h}</option>)}
+                </select>
+              </label>
+            </div>
+          ) : (
+            <div style={{ marginBottom: 16 }}>
+              <label style={{ fontSize: 13 }}>
+                <span style={{ display: 'block', marginBottom: 4, fontWeight: 600 }}>Balance column</span>
+                <select value={colBalance} onChange={e => setColBalance(Number(e.target.value))}
+                  style={{ width: '100%', padding: 8, borderRadius: 6, background: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--border)' }}>
+                  {csvHeaders.map((h, i) => <option key={i} value={i}>{h}</option>)}
+                </select>
+              </label>
+            </div>
+          )}
+
+          {/* Preview */}
+          <div style={{ marginBottom: 16 }}>
+            <p style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>
+              Preview (first 5 rows of {csvRows.length})
+            </p>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                <thead>
+                  <tr>
+                    <th style={{ padding: '6px 10px', textAlign: 'left', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)' }}>Code</th>
+                    <th style={{ padding: '6px 10px', textAlign: 'left', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)' }}>Name</th>
+                    <th style={{ padding: '6px 10px', textAlign: 'right', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)' }}>Balance</th>
+                    <th style={{ padding: '6px 10px', textAlign: 'left', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)' }}>Auto-area</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {csvRows.slice(0, 5).map((row, idx) => {
+                    const code = row[colCode] || ''
+                    const name = row[colName] || ''
+                    let bal: number
+                    if (useDebitCredit && colDebit !== null && colCredit !== null) {
+                      bal = parseNumber(row[colDebit]) - parseNumber(row[colCredit])
+                    } else {
+                      bal = parseNumber(row[colBalance])
+                    }
+                    const area = suggestArea(name)
+                    return (
+                      <tr key={idx}>
+                        <td style={{ padding: '6px 10px', borderBottom: '1px solid var(--border)', fontFamily: 'monospace' }}>{code}</td>
+                        <td style={{ padding: '6px 10px', borderBottom: '1px solid var(--border)' }}>{name}</td>
+                        <td style={{ padding: '6px 10px', borderBottom: '1px solid var(--border)', textAlign: 'right', fontFamily: 'monospace' }}>{fmt(bal, currency)}</td>
+                        <td style={{ padding: '6px 10px', borderBottom: '1px solid var(--border)' }}>
+                          {area ? (
+                            <span style={{ background: '#00a86220', color: '#00c974', padding: '2px 6px', borderRadius: 4, fontSize: 11 }}>
+                              {area} — {AREA_NAMES[area]}
+                            </span>
+                          ) : (
+                            <span style={{ color: 'var(--fg-muted)' }}>—</span>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button onClick={handleImport} disabled={saving}
+              style={{
+                padding: '10px 20px', fontSize: 13, fontWeight: 600,
+                background: 'var(--accent)', color: '#fff', border: 'none',
+                borderRadius: 6, cursor: saving ? 'default' : 'pointer',
+                opacity: saving ? 0.6 : 1,
+              }}>
+              {saving ? 'Importing…' : `Import ${csvRows.length} accounts`}
+            </button>
+            <button onClick={() => setView('upload')}
+              style={{
+                padding: '10px 20px', fontSize: 13, background: 'transparent',
+                color: 'var(--fg-muted)', border: '1px solid var(--border)',
+                borderRadius: 6, cursor: 'pointer',
+              }}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ---- AREA MAPPING VIEW ---- */}
+      {view === 'area-map' && (
+        <div>
+          {/* Summary cards */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12, marginBottom: 16 }}>
+            <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8, padding: 14 }}>
+              <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 4 }}>Total lines</div>
+              <div style={{ fontSize: 20, fontWeight: 700 }}>{lines.length}</div>
+            </div>
+            <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8, padding: 14 }}>
+              <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 4 }}>Mapped</div>
+              <div style={{ fontSize: 20, fontWeight: 700, color: '#00c974' }}>{lines.length - unmappedCount}</div>
+            </div>
+            <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8, padding: 14 }}>
+              <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 4 }}>Unmapped</div>
+              <div style={{ fontSize: 20, fontWeight: 700, color: unmappedCount > 0 ? '#f59e0b' : '#00c974' }}>{unmappedCount}</div>
+            </div>
+            <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8, padding: 14 }}>
+              <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 4 }}>Unmapped balance</div>
+              <div style={{ fontSize: 16, fontWeight: 700, fontFamily: 'monospace' }}>{fmt(unmappedBalance, activeCurrency)}</div>
+            </div>
+          </div>
+
+          {/* Toolbar */}
+          <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+            <input
+              placeholder="Search accounts…"
+              value={searchTerm}
+              onChange={e => setSearchTerm(e.target.value)}
+              style={{ padding: '7px 12px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--fg)', fontSize: 13, width: 200 }}
+            />
+            <select value={areaFilter} onChange={e => setAreaFilter(e.target.value)}
+              style={{ padding: '7px 12px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--fg)', fontSize: 13 }}>
+              <option value="all">All accounts</option>
+              <option value="unmapped">Unmapped only</option>
+              <option value="mapped">Mapped only</option>
+              {MAPPABLE_AREAS.map(([code, name]) => (
+                <option key={code} value={code}>{code} — {name}</option>
+              ))}
+            </select>
+            <button onClick={handleAutoSuggestAll} disabled={saving}
+              style={{
+                padding: '7px 14px', fontSize: 12, background: '#8b5cf620', color: '#a78bfa',
+                border: '1px solid #8b5cf640', borderRadius: 6, cursor: 'pointer',
+              }}>
+              Auto-suggest unmapped
+            </button>
+            {selectedLines.size > 0 && (
+              <>
+                <select value={bulkArea} onChange={e => setBulkArea(e.target.value)}
+                  style={{ padding: '7px 12px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--fg)', fontSize: 13 }}>
+                  <option value="">Assign area…</option>
+                  {MAPPABLE_AREAS.map(([code, name]) => (
+                    <option key={code} value={code}>{code} — {name}</option>
+                  ))}
+                </select>
+                <button onClick={handleBulkMap} disabled={!bulkArea || saving}
+                  style={{
+                    padding: '7px 14px', fontSize: 12, background: 'var(--accent)', color: '#fff',
+                    border: 'none', borderRadius: 6, cursor: 'pointer',
+                  }}>
+                  Map {selectedLines.size} selected
+                </button>
+              </>
+            )}
+            <div style={{ flex: 1 }} />
+            <button onClick={finaliseMapping}
+              style={{
+                padding: '8px 16px', fontSize: 13, fontWeight: 600,
+                background: 'var(--accent)', color: '#fff', border: 'none',
+                borderRadius: 6, cursor: 'pointer',
+              }}>
+              Finalise & view leadsheet →
+            </button>
+          </div>
+
+          {/* Lines table */}
+          <div style={{ overflowX: 'auto', border: '1px solid var(--border)', borderRadius: 8 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+              <thead>
+                <tr style={{ background: 'var(--bg-card)' }}>
+                  <th style={{ padding: '8px 10px', textAlign: 'center', borderBottom: '1px solid var(--border)', width: 36 }}>
+                    <input type="checkbox"
+                      checked={selectedLines.size === filteredLines.length && filteredLines.length > 0}
+                      onChange={e => {
+                        if (e.target.checked) setSelectedLines(new Set(filteredLines.map(l => l.id)))
+                        else setSelectedLines(new Set())
+                      }}
+                    />
+                  </th>
+                  <th style={{ padding: '8px 10px', textAlign: 'left', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Code</th>
+                  <th style={{ padding: '8px 10px', textAlign: 'left', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Account Name</th>
+                  <th style={{ padding: '8px 10px', textAlign: 'right', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Balance</th>
+                  <th style={{ padding: '8px 10px', textAlign: 'left', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Area</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredLines.map(line => (
+                  <tr key={line.id} style={{ borderBottom: '1px solid var(--border)' }}>
+                    <td style={{ padding: '6px 10px', textAlign: 'center' }}>
+                      <input type="checkbox"
+                        checked={selectedLines.has(line.id)}
+                        onChange={e => {
+                          const next = new Set(selectedLines)
+                          if (e.target.checked) next.add(line.id)
+                          else next.delete(line.id)
+                          setSelectedLines(next)
+                        }}
+                      />
+                    </td>
+                    <td style={{ padding: '6px 10px', fontFamily: 'monospace', fontSize: 12 }}>{line.account_code}</td>
+                    <td style={{ padding: '6px 10px' }}>{line.account_name}</td>
+                    <td style={{ padding: '6px 10px', textAlign: 'right', fontFamily: 'monospace', color: Number(line.balance) < 0 ? '#ef4444' : 'var(--fg)' }}>
+                      {fmt(Number(line.balance), activeCurrency)}
+                    </td>
+                    <td style={{ padding: '6px 10px' }}>
+                      <select
+                        value={line.area_code || ''}
+                        onChange={e => updateLineArea(line.id, e.target.value || null)}
+                        style={{
+                          padding: '4px 8px', borderRadius: 4, fontSize: 12,
+                          border: '1px solid var(--border)',
+                          background: line.area_code ? '#00a86210' : 'var(--bg)',
+                          color: 'var(--fg)',
+                        }}>
+                        <option value="">— Unmapped —</option>
+                        {MAPPABLE_AREAS.map(([code, name]) => (
+                          <option key={code} value={code}>{code} — {name}</option>
+                        ))}
+                      </select>
+                    </td>
+                  </tr>
+                ))}
+                {filteredLines.length === 0 && (
+                  <tr>
+                    <td colSpan={5} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-muted)' }}>
+                      No accounts match the current filter
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ---- LEADSHEET VIEW ---- */}
+      {view === 'leadsheet' && (
+        <div>
+          {/* Import selector */}
+          {imports.length > 0 && (
+            <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+              {imports.map(imp => (
+                <button key={imp.id}
+                  onClick={() => { setActiveImportId(imp.id); fetchLines(imp.id) }}
+                  style={{
+                    padding: '8px 16px', fontSize: 13, borderRadius: 6, cursor: 'pointer',
+                    background: activeImportId === imp.id ? 'var(--accent)' : 'var(--bg-card)',
+                    color: activeImportId === imp.id ? '#fff' : 'var(--fg)',
+                    border: activeImportId === imp.id ? 'none' : '1px solid var(--border)',
+                    fontWeight: activeImportId === imp.id ? 600 : 400,
+                  }}>
+                  {imp.period_label}
+                  <span style={{ marginLeft: 8, fontSize: 11, opacity: 0.8 }}>
+                    {imp.mapped_count}/{imp.row_count} mapped
+                  </span>
+                </button>
+              ))}
+              <button
+                onClick={() => { if (fileInputRef.current) fileInputRef.current.click() }}
+                style={{
+                  padding: '8px 16px', fontSize: 13, borderRadius: 6, cursor: 'pointer',
+                  background: 'transparent', color: 'var(--accent)',
+                  border: '1px dashed var(--accent)',
+                }}>
+                + Add period
+              </button>
+            </div>
+          )}
+
+          {/* Risk gap warnings */}
+          {riskGaps.length > 0 && (
+            <div style={{
+              background: '#f59e0b15', border: '1px solid #f59e0b40', borderRadius: 8,
+              padding: 14, marginBottom: 16,
+            }}>
+              <p style={{ fontSize: 13, fontWeight: 600, color: '#f59e0b', margin: '0 0 6px' }}>
+                ⚠ Risk Gap Analysis — {riskGaps.length} area{riskGaps.length > 1 ? 's' : ''} with balances but no active risks
+              </p>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {riskGaps.map(g => (
+                  <span key={g.area_code} style={{
+                    padding: '4px 10px', borderRadius: 4, fontSize: 12,
+                    background: '#f59e0b20', color: '#f59e0b',
+                  }}>
+                    {g.area_code} — {g.area_name} ({fmt(g.balance, activeCurrency)})
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Leadsheet table */}
+          <div style={{ overflowX: 'auto', border: '1px solid var(--border)', borderRadius: 8 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+              <thead>
+                <tr style={{ background: 'var(--bg-card)' }}>
+                  <th style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Area</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Description</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'right', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Balance</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Accounts</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '1px solid var(--border)', color: 'var(--fg-muted)', fontSize: 12 }}>Risk Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {leadsheet.map(row => (
+                  <tr key={row.area_code} style={{ borderBottom: '1px solid var(--border)' }}>
+                    <td style={{ padding: '8px 12px', fontWeight: 600, fontFamily: 'monospace' }}>{row.area_code}</td>
+                    <td style={{ padding: '8px 12px' }}>{row.area_name}</td>
+                    <td style={{
+                      padding: '8px 12px', textAlign: 'right', fontFamily: 'monospace', fontWeight: 600,
+                      color: row.balance < 0 ? '#ef4444' : 'var(--fg)',
+                    }}>
+                      {fmt(row.balance, activeCurrency)}
+                    </td>
+                    <td style={{ padding: '8px 12px', textAlign: 'center', color: 'var(--fg-muted)' }}>{row.line_count}</td>
+                    <td style={{ padding: '8px 12px', textAlign: 'center' }}>
+                      {row.has_risks ? (
+                        <span style={{ color: '#00c974', fontSize: 12 }}>✓ Risks active</span>
+                      ) : (
+                        <span style={{ color: '#f59e0b', fontSize: 12, fontWeight: 600 }}>⚠ No risks</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {leadsheet.length > 0 && (
+                  <tr style={{ background: 'var(--bg-card)', fontWeight: 700 }}>
+                    <td style={{ padding: '10px 12px' }} colSpan={2}>Total mapped</td>
+                    <td style={{ padding: '10px 12px', textAlign: 'right', fontFamily: 'monospace' }}>
+                      {fmt(leadsheet.reduce((s, r) => s + r.balance, 0), activeCurrency)}
+                    </td>
+                    <td style={{ padding: '10px 12px', textAlign: 'center' }}>
+                      {leadsheet.reduce((s, r) => s + r.line_count, 0)}
+                    </td>
+                    <td />
+                  </tr>
+                )}
+                {unmappedCount > 0 && (
+                  <tr style={{ color: 'var(--fg-muted)' }}>
+                    <td style={{ padding: '8px 12px' }} colSpan={2}>Unmapped accounts</td>
+                    <td style={{ padding: '8px 12px', textAlign: 'right', fontFamily: 'monospace' }}>
+                      {fmt(unmappedBalance, activeCurrency)}
+                    </td>
+                    <td style={{ padding: '8px 12px', textAlign: 'center' }}>{unmappedCount}</td>
+                    <td style={{ padding: '8px 12px', textAlign: 'center' }}>
+                      <button onClick={() => setView('area-map')}
+                        style={{ fontSize: 11, color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer', textDecoration: 'underline' }}>
+                        Map now
+                      </button>
+                    </td>
+                  </tr>
+                )}
+                {leadsheet.length === 0 && unmappedCount === 0 && (
+                  <tr>
+                    <td colSpan={5} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-muted)' }}>
+                      No trial balance imported yet
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* TB check: does the TB balance? */}
+          {lines.length > 0 && (
+            <div style={{
+              marginTop: 16, padding: 14, borderRadius: 8,
+              background: Math.abs(totalBalance) < 0.01 ? '#00a86215' : '#ef444415',
+              border: `1px solid ${Math.abs(totalBalance) < 0.01 ? '#00a86240' : '#ef444440'}`,
+            }}>
+              <span style={{
+                fontSize: 13, fontWeight: 600,
+                color: Math.abs(totalBalance) < 0.01 ? '#00c974' : '#ef4444',
+              }}>
+                {Math.abs(totalBalance) < 0.01
+                  ? '✓ Trial balance agrees (debits = credits)'
+                  : `⚠ Trial balance difference: ${fmt(totalBalance, activeCurrency)} — check your import`
+                }
+              </span>
+            </div>
+          )}
+
+          {/* Import management */}
+          {imports.length > 0 && (
+            <div style={{ marginTop: 16, fontSize: 12, color: 'var(--fg-muted)' }}>
+              {imports.map(imp => (
+                <div key={imp.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 0' }}>
+                  <span>
+                    {imp.period_label} · {imp.file_name} · {imp.row_count} lines · imported {new Date(imp.imported_at).toLocaleDateString('en-GB')}
+                  </span>
+                  <button onClick={() => handleDeleteImport(imp.id)}
+                    style={{ fontSize: 11, color: '#ef4444', background: 'none', border: 'none', cursor: 'pointer' }}>
+                    Delete
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

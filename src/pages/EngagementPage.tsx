@@ -8,6 +8,7 @@ import { PlanningMemoTab } from '@/components/tabs/PlanningMemoTab'
 import { AnalyticsTab } from '@/components/tabs/AnalyticsTab'
 import { TimelineTab } from '@/components/tabs/TimelineTab'
 import { AuditAreasTab } from '@/components/tabs/AuditAreasTab'
+import { TBTab } from '@/components/tabs/TBTab'
 import { MisstatementsTab } from '@/components/tabs/MisstatementsTab'
 import { CompletionTab } from '@/components/tabs/CompletionTab'
 import { WorkspacesTab } from '@/components/tabs/WorkspacesTab'
@@ -26,6 +27,7 @@ type TabName =
   | 'analytics'
   | 'timeline'
   | 'areas'
+  | 'trial-balance'
   | 'risks'
   | 'procedures'
   | 'sampling'
@@ -44,6 +46,7 @@ const TABS: { key: TabName; label: string }[] = [
   { key: 'analytics', label: 'Analytics' },
   { key: 'timeline', label: 'Timeline' },
   { key: 'areas', label: 'Audit areas' },
+  { key: 'trial-balance', label: 'Trial balance' },
   { key: 'risks', label: 'Risks' },
   { key: 'procedures', label: 'Procedures' },
   { key: 'sampling', label: 'Sampling' },
@@ -118,6 +121,7 @@ export function EngagementPage() {
       {activeTab === 'analytics' && <AnalyticsTab engagementId={engagement.id} />}
       {activeTab === 'timeline' && <TimelineTab engagementId={engagement.id} reportDate={engagement.report_date} />}
       {activeTab === 'areas' && <AuditAreasTab engagementId={engagement.id} />}
+      {activeTab === 'trial-balance' && <TBTab engagementId={engagement.id} />}
       {activeTab === 'risks' && <RisksTab engagementId={engagement.id} />}
       {activeTab === 'procedures' && <ProceduresTab engagementId={engagement.id} />}
       {activeTab === 'sampling' && <SamplingTab engagementId={engagement.id} />}
