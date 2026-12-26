@@ -100,32 +100,91 @@ type LeadsheetSubView = 'leadsheet' | 'analytical'
 /*  Constants                                                          */
 /* ------------------------------------------------------------------ */
 
-// Only account-level areas get TB mapping (entity areas don't map to TB)
-const MAPPABLE_AREAS = Object.entries(AREA_NAMES)
+// Default account-level areas for TB mapping (entity areas don't map to TB)
+const DEFAULT_MAPPABLE_AREAS = Object.entries(AREA_NAMES)
   .filter(([code]) => !ENTITY_AREAS.has(code))
   .sort(([, a], [, b]) => a.localeCompare(b))
 
 // Auto-suggest keywords for area mapping
 const AREA_KEYWORDS: Record<string, string[]> = {
-  CSH: ['cash', 'bank', 'petty cash', 'current account', 'deposit', 'savings'],
+  CSH: ['cash', 'bank', 'petty cash', 'current account', 'deposit account', 'savings account'],
   REC: ['receivable', 'debtor', 'trade debtor', 'accrued income', 'prepayment', 'prepaid'],
   INV: ['inventory', 'stock', 'work in progress', 'wip', 'raw material', 'finished good'],
-  PPE: ['property', 'plant', 'equipment', 'fixture', 'fitting', 'motor vehicle', 'land', 'building', 'depreciation', 'accumulated dep'],
+  PPE: ['property, plant', 'equipment', 'fixture', 'fitting', 'motor vehicle', 'land', 'building', 'depreciation', 'accumulated dep'],
   PAY: ['payable', 'creditor', 'trade creditor', 'accrual', 'accrued expense', 'accrued liab'],
-  LON: ['loan', 'borrowing', 'overdraft', 'mortgage', 'finance lease', 'debt'],
+  LON: ['loan', 'borrowing', 'overdraft', 'mortgage', 'finance lease obligation', 'debt', 'revolving credit', 'term facility'],
   PRV: ['provision', 'warranty', 'restructuring', 'contingent'],
-  LEA: ['lease', 'right-of-use', 'rou', 'ifrs 16', 'operating lease'],
-  EQY: ['equity', 'share capital', 'retained earning', 'reserve', 'dividend', 'share premium'],
-  REV: ['revenue', 'sales', 'turnover', 'income', 'fee income', 'commission income'],
-  PUR: ['purchase', 'cost of sale', 'cost of good', 'cogs', 'direct cost'],
-  EXP: ['expense', 'overhead', 'admin', 'general expense', 'office cost', 'professional fee', 'insurance', 'rent expense', 'utility', 'telephone', 'travel', 'entertainment'],
-  PRL: ['payroll', 'salary', 'salaries', 'wages', 'pension', 'employer nic', 'national insurance', 'staff cost', 'bonus'],
-  TAX: ['tax', 'corporation tax', 'vat', 'income tax', 'deferred tax', 'current tax'],
-  IVT: ['investment', 'financial instrument', 'bond', 'security', 'securities', 'derivative'],
-  DRV: ['deferred revenue', 'contract liability', 'unearned', 'advance received'],
+  LEA: ['right-of-use', 'rou', 'ifrs 16', 'operating lease', 'lease liability'],
+  EQY: ['share capital', 'retained earning', 'reserve', 'dividend', 'share premium', 'capital redemption', 'translation reserve'],
+  REV: ['revenue', 'sales', 'turnover', 'fee income', 'commission income', 'carried interest', 'realised gain', 'unrealised gain', 'fair value gain', 'dividend income', 'interest income'],
+  PUR: ['purchase', 'cost of sale', 'cost of good', 'cogs', 'direct cost', 'deal cost', 'due diligence cost', 'monitoring cost', 'fund formation'],
+  EXP: ['expense', 'overhead', 'admin', 'general expense', 'office cost', 'professional fee', 'insurance', 'rent expense', 'utility', 'telephone', 'travel', 'entertainment', 'marketing', 'regulatory fee', 'bank charge', 'subscription', 'bad debt', 'foreign exchange loss', 'sundry', 'interest expense', 'interest on lease'],
+  PRL: ['payroll', 'salary', 'salaries', 'wages', 'employer nic', 'national insurance', 'staff cost', 'recruitment', 'training', 'staff bonus'],
+  TAX: ['corporation tax', 'vat', 'income tax', 'deferred tax', 'current tax', 'tax payable', 'tax charge', 'paye'],
+  IVT: ['investment', 'financial instrument', 'bond', 'security', 'securities', 'derivative', 'equity securities', 'listed equity', 'fund investment', 'portfolio', 'interest rate swap'],
+  DRV: ['deferred revenue', 'contract liability', 'unearned', 'advance received', 'deferred fee', 'deferred income', 'deferred management', 'deferred advisory'],
   ICA: ['intercompany', 'inter-company', 'related company', 'group receivable', 'group payable'],
-  BNF: ['employee benefit', 'pension fund', 'retirement', 'gratuity', 'defined benefit', 'defined contribution'],
+  BNF: ['employee benefit', 'pension fund', 'pension contribution', 'retirement', 'gratuity', 'defined benefit', 'defined contribution', 'holiday pay', 'accrued bonus'],
   ITA: ['intangible', 'goodwill', 'patent', 'trademark', 'software', 'licence', 'license', 'amortisation', 'amortization'],
+}
+
+// Multi-word phrases checked BEFORE single-keyword fallbacks to prevent conflicts.
+// E.g. "equity securities" → IVT (not EQY), "deferred tax" → TAX (not DRV)
+const AREA_PHRASE_OVERRIDES: { phrase: string; area: string }[] = [
+  // IVT overrides (prevent "equity"→EQY, "tax"→TAX, "income"→REV conflicts)
+  { phrase: 'equity securities', area: 'IVT' },
+  { phrase: 'listed equity', area: 'IVT' },
+  { phrase: 'equity portfolio', area: 'IVT' },
+  { phrase: 'financial instrument', area: 'IVT' },
+  { phrase: 'derivative financial', area: 'IVT' },
+  { phrase: 'interest rate swap', area: 'IVT' },
+  { phrase: 'fund investment', area: 'IVT' },
+  // LEA overrides (prevent "lease"→LON conflicts)
+  { phrase: 'right-of-use', area: 'LEA' },
+  { phrase: 'lease liability', area: 'LEA' },
+  // LON overrides
+  { phrase: 'finance lease obligation', area: 'LON' },
+  // DRV overrides (prevent "income"→REV, "fee"→REV conflicts)
+  { phrase: 'deferred revenue', area: 'DRV' },
+  { phrase: 'deferred fee', area: 'DRV' },
+  { phrase: 'deferred income', area: 'DRV' },
+  { phrase: 'deferred management', area: 'DRV' },
+  { phrase: 'deferred advisory', area: 'DRV' },
+  // TAX overrides (prevent "deferred"→DRV conflicts)
+  { phrase: 'deferred tax', area: 'TAX' },
+  { phrase: 'corporation tax', area: 'TAX' },
+  { phrase: 'income tax', area: 'TAX' },
+  // BNF overrides (prevent "pension"→PRL, "bonus"→PRL conflicts)
+  { phrase: 'pension contribution', area: 'BNF' },
+  { phrase: 'pension fund', area: 'BNF' },
+  { phrase: 'pension obligation', area: 'BNF' },
+  { phrase: 'accrued bonus', area: 'BNF' },
+  { phrase: 'holiday pay', area: 'BNF' },
+  // REV overrides (prevent "income"→REV when it's interest)
+  { phrase: 'dividend income', area: 'REV' },
+  { phrase: 'interest income', area: 'REV' },
+  { phrase: 'fee income', area: 'REV' },
+  { phrase: 'commission income', area: 'REV' },
+  // EXP overrides
+  { phrase: 'interest expense', area: 'EXP' },
+  { phrase: 'interest on lease', area: 'EXP' },
+  { phrase: 'foreign exchange loss', area: 'EXP' },
+  { phrase: 'bad debt', area: 'EXP' },
+  { phrase: 'professional fee', area: 'EXP' },
+  { phrase: 'regulatory fee', area: 'EXP' },
+  // CSH overrides
+  { phrase: 'deposit account', area: 'CSH' },
+  { phrase: 'current account', area: 'CSH' },
+  { phrase: 'petty cash', area: 'CSH' },
+]
+
+interface CustomArea {
+  id: number
+  engagement_id: number
+  area_code: string
+  area_name: string
+  category: string
+  sort_order: number
 }
 
 const CURRENCY_SYMBOLS: Record<string, string> = {
@@ -145,6 +204,11 @@ function fmt(value: number, currency: string = 'GBP'): string {
 
 function suggestArea(accountName: string): string | null {
   const lower = accountName.toLowerCase()
+  // 1. Check multi-word phrase overrides first (most specific wins)
+  for (const { phrase, area } of AREA_PHRASE_OVERRIDES) {
+    if (lower.includes(phrase)) return area
+  }
+  // 2. Fall back to single-keyword matching
   for (const [area, keywords] of Object.entries(AREA_KEYWORDS)) {
     if (keywords.some(kw => lower.includes(kw))) return area
   }
@@ -240,7 +304,20 @@ export function TBTab({ engagementId }: { engagementId: number }) {
   // Misstatement adjustments for adjusted balances (ISA 450)
   const [misstatements, setMisstatements] = useState<MisstatementAdjustment[]>([])
 
+  // Custom areas per engagement
+  const [customAreas, setCustomAreas] = useState<CustomArea[]>([])
+  const [showAddArea, setShowAddArea] = useState(false)
+  const [newAreaCode, setNewAreaCode] = useState('')
+  const [newAreaName, setNewAreaName] = useState('')
+
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  // Merged mappable areas: defaults + custom areas for this engagement
+  const MAPPABLE_AREAS = useMemo(() => {
+    const custom: [string, string][] = customAreas.map(ca => [ca.area_code, ca.area_name])
+    const all = [...DEFAULT_MAPPABLE_AREAS, ...custom]
+    return all.sort(([, a], [, b]) => a.localeCompare(b))
+  }, [customAreas])
 
   /* ---- data fetching ---- */
   const fetchImports = useCallback(async () => {
@@ -285,6 +362,57 @@ export function TBTab({ engagementId }: { engagementId: number }) {
     setActiveRiskAreas(areas)
   }, [engagementId])
 
+  const fetchCustomAreas = useCallback(async () => {
+    const { data } = await (supabase.from as any)('engagement_custom_areas')
+      .select('*')
+      .eq('engagement_id', engagementId)
+      .order('sort_order')
+    if (data) setCustomAreas(data)
+  }, [engagementId])
+
+  const handleAddCustomArea = async () => {
+    const code = newAreaCode.trim().toUpperCase()
+    const name = newAreaName.trim()
+    if (!code || !name) return
+    if (code.length < 2 || code.length > 5) { alert('Area code must be 2–5 characters'); return }
+    // Check for duplicates against defaults + existing custom
+    const allCodes = new Set([...Object.keys(AREA_NAMES), ...customAreas.map(ca => ca.area_code)])
+    if (allCodes.has(code)) { alert(`Area code "${code}" already exists`); return }
+
+    setSaving(true)
+    const { error } = await (supabase.from as any)('engagement_custom_areas').insert({
+      engagement_id: engagementId,
+      area_code: code,
+      area_name: name,
+      category: 'account',
+      sort_order: 100 + customAreas.length,
+    })
+    if (error) { alert('Failed to add area: ' + error.message) }
+    else {
+      setNewAreaCode('')
+      setNewAreaName('')
+      setShowAddArea(false)
+      await fetchCustomAreas()
+    }
+    setSaving(false)
+  }
+
+  const handleDeleteCustomArea = async (areaId: number, areaCode: string) => {
+    if (!confirm(`Remove custom area "${areaCode}"? Lines mapped to it will become unmapped.`)) return
+    setSaving(true)
+    // Unmap any TB lines using this area
+    const linesToUnmap = lines.filter(l => l.area_code === areaCode)
+    for (const line of linesToUnmap) {
+      await (supabase.from as any)('tb_lines')
+        .update({ area_code: null, mapped_by: null, mapped_at: null })
+        .eq('id', line.id)
+    }
+    await (supabase.from as any)('engagement_custom_areas').delete().eq('id', areaId)
+    await fetchCustomAreas()
+    if (activeImportId) await fetchLines(activeImportId)
+    setSaving(false)
+  }
+
   const fetchMateriality = useCallback(async () => {
     const { data } = await supabase
       .from('engagement_materiality')
@@ -325,8 +453,9 @@ export function TBTab({ engagementId }: { engagementId: number }) {
       fetchMateriality(),
       fetchScopedAreas(),
       fetchMisstatements(),
+      fetchCustomAreas(),
     ]).then(() => setLoading(false))
-  }, [fetchImports, fetchRiskAreas, fetchMateriality, fetchScopedAreas, fetchMisstatements])
+  }, [fetchImports, fetchRiskAreas, fetchMateriality, fetchScopedAreas, fetchMisstatements, fetchCustomAreas])
 
   // When imports load, go to right view & load PY if available
   useEffect(() => {
@@ -369,8 +498,24 @@ export function TBTab({ engagementId }: { engagementId: number }) {
         const sheetName = workbook.SheetNames[0]
         const sheet = workbook.Sheets[sheetName]
         const jsonData = XLSX.utils.sheet_to_json<string[]>(sheet, { header: 1, defval: '' })
-        headers = (jsonData[0] || []).map(String)
-        rows = jsonData.slice(1).map(r => r.map(String)).filter(r => r.some(c => c !== ''))
+
+        // Smart header detection: scan up to the first 15 rows for the best header row.
+        // A header row typically contains recognised column-name keywords in multiple cells.
+        const HEADER_KEYWORDS = ['code', 'account', 'name', 'description', 'debit', 'credit', 'balance', 'amount', 'total', 'nominal', 'ledger', 'dr', 'cr']
+        let bestHeaderIdx = 0
+        let bestScore = 0
+        const scanLimit = Math.min(jsonData.length, 15)
+        for (let i = 0; i < scanLimit; i++) {
+          const rowCells = (jsonData[i] || []).map(c => String(c).toLowerCase())
+          const score = rowCells.filter(cell => HEADER_KEYWORDS.some(kw => cell.includes(kw))).length
+          if (score > bestScore) {
+            bestScore = score
+            bestHeaderIdx = i
+          }
+        }
+
+        headers = (jsonData[bestHeaderIdx] || []).map(String)
+        rows = jsonData.slice(bestHeaderIdx + 1).map(r => r.map(String)).filter(r => r.some(c => c !== ''))
       } else {
         const text = evt.target?.result as string
         const parsed = parseCSV(text)
@@ -962,6 +1107,13 @@ export function TBTab({ engagementId }: { engagementId: number }) {
               }}>
               Auto-suggest unmapped
             </button>
+            <button onClick={() => setShowAddArea(!showAddArea)}
+              style={{
+                padding: '7px 14px', fontSize: 12, background: '#f59e0b20', color: '#f59e0b',
+                border: '1px solid #f59e0b40', borderRadius: 6, cursor: 'pointer',
+              }}>
+              + Add area
+            </button>
             {selectedLines.size > 0 && (
               <>
                 <select value={bulkArea} onChange={e => setBulkArea(e.target.value)}
@@ -990,6 +1142,75 @@ export function TBTab({ engagementId }: { engagementId: number }) {
               Finalise & view leadsheet →
             </button>
           </div>
+
+          {/* Add custom area panel */}
+          {showAddArea && (
+            <div style={{
+              background: '#f59e0b10', border: '1px solid #f59e0b30', borderRadius: 8,
+              padding: 16, marginBottom: 12,
+            }}>
+              <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8, color: '#f59e0b' }}>
+                Add custom audit area
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <input
+                  placeholder="Code (e.g. DER)"
+                  value={newAreaCode}
+                  onChange={e => setNewAreaCode(e.target.value.toUpperCase())}
+                  maxLength={5}
+                  style={{
+                    padding: '7px 12px', borderRadius: 6, border: '1px solid var(--border)',
+                    background: 'var(--bg)', color: 'var(--fg)', fontSize: 13, width: 100,
+                    textTransform: 'uppercase',
+                  }}
+                />
+                <input
+                  placeholder="Name (e.g. Derivatives & hedging)"
+                  value={newAreaName}
+                  onChange={e => setNewAreaName(e.target.value)}
+                  style={{
+                    padding: '7px 12px', borderRadius: 6, border: '1px solid var(--border)',
+                    background: 'var(--bg)', color: 'var(--fg)', fontSize: 13, flex: 1, minWidth: 200,
+                  }}
+                />
+                <button onClick={handleAddCustomArea} disabled={saving || !newAreaCode.trim() || !newAreaName.trim()}
+                  style={{
+                    padding: '7px 14px', fontSize: 12, background: '#f59e0b', color: '#000',
+                    border: 'none', borderRadius: 6, cursor: 'pointer', fontWeight: 600,
+                    opacity: (!newAreaCode.trim() || !newAreaName.trim()) ? 0.5 : 1,
+                  }}>
+                  Add
+                </button>
+                <button onClick={() => { setShowAddArea(false); setNewAreaCode(''); setNewAreaName('') }}
+                  style={{
+                    padding: '7px 14px', fontSize: 12, background: 'transparent',
+                    color: 'var(--fg-muted)', border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer',
+                  }}>
+                  Cancel
+                </button>
+              </div>
+              {customAreas.length > 0 && (
+                <div style={{ marginTop: 10, fontSize: 12, color: 'var(--fg-muted)' }}>
+                  <span style={{ fontWeight: 600 }}>Custom areas: </span>
+                  {customAreas.map(ca => (
+                    <span key={ca.id} style={{
+                      display: 'inline-flex', alignItems: 'center', gap: 4,
+                      background: '#f59e0b20', border: '1px solid #f59e0b30',
+                      borderRadius: 4, padding: '2px 8px', marginRight: 6, marginTop: 4,
+                    }}>
+                      <strong>{ca.area_code}</strong> — {ca.area_name}
+                      <button onClick={() => handleDeleteCustomArea(ca.id, ca.area_code)}
+                        style={{
+                          background: 'none', border: 'none', color: '#ef4444',
+                          cursor: 'pointer', fontSize: 14, padding: '0 2px', lineHeight: 1,
+                        }}
+                        title="Remove custom area">×</button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Lines table */}
           <div style={{ overflowX: 'auto', border: '1px solid var(--border)', borderRadius: 8 }}>
