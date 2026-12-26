@@ -30,6 +30,10 @@ const ACCOUNT_AREAS = Object.entries(AREA_NAMES)
   .filter(([code]) => !ENTITY_AREAS.has(code))
   .sort(([, a], [, b]) => a.localeCompare(b))
 
+const ENTITY_AREA_LIST = Object.entries(AREA_NAMES)
+  .filter(([code]) => ENTITY_AREAS.has(code))
+  .sort(([, a], [, b]) => a.localeCompare(b))
+
 const PRIORITY_STYLES: Record<Priority, { bg: string; border: string }> = {
   Routine: { bg: '#3b82f610', border: '#3b82f640' },
   Significant: { bg: '#f59e0b10', border: '#f59e0b40' },
@@ -151,9 +155,16 @@ export function RaiseReviewNote({ engagementId, workpaperRef, areaCode }: Props)
           style={{ fontSize: 13 }}
         >
           <option value="">No specific area</option>
-          {ACCOUNT_AREAS.map(([code, name]) => (
-            <option key={code} value={code}>{code} — {name}</option>
-          ))}
+          <optgroup label="Account areas">
+            {ACCOUNT_AREAS.map(([code, name]) => (
+              <option key={code} value={code}>{code} — {name}</option>
+            ))}
+          </optgroup>
+          <optgroup label="Entity-level areas">
+            {ENTITY_AREA_LIST.map(([code, name]) => (
+              <option key={code} value={code}>{code} — {name}</option>
+            ))}
+          </optgroup>
         </select>
 
         {/* Note text */}

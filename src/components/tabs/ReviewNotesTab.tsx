@@ -18,6 +18,27 @@ import { supabase } from '@/lib/supabase'
 import { AREA_NAMES, ENTITY_AREAS } from '@/lib/audit-constants'
 
 /* ------------------------------------------------------------------ */
+/*  Workpaper labels — tabs + uploaded documents loaded at runtime     */
+/* ------------------------------------------------------------------ */
+
+const TAB_WORKPAPERS: Record<string, string> = {
+  acceptance: 'Acceptance',
+  materiality: 'Materiality',
+  'planning-memo': 'Planning memo',
+  'trial-balance': 'Trial balance',
+  risks: 'Risks',
+  procedures: 'Procedures',
+  sampling: 'Sampling',
+  controls: 'Controls testing',
+  substantive: 'Substantive testing',
+  conclusions: 'Conclusions',
+  misstatements: 'Misstatements',
+  completion: 'Completion',
+  analytics: 'Analytics',
+  general: 'General',
+}
+
+/* ------------------------------------------------------------------ */
 /*  Types                                                              */
 /* ------------------------------------------------------------------ */
 
@@ -53,26 +74,15 @@ interface ReviewSummary {
 type StatusFilter = 'all' | 'Open' | 'Responded' | 'Resolved' | 'Further Action'
 type PriorityFilter = 'all' | 'Routine' | 'Significant' | 'Critical'
 
-const WORKPAPER_LABELS: Record<string, string> = {
-  acceptance: 'Acceptance',
-  materiality: 'Materiality',
-  'planning-memo': 'Planning memo',
-  'trial-balance': 'Trial balance',
-  risks: 'Risks',
-  procedures: 'Procedures',
-  sampling: 'Sampling',
-  controls: 'Controls testing',
-  substantive: 'Substantive testing',
-  conclusions: 'Conclusions',
-  misstatements: 'Misstatements',
-  completion: 'Completion',
-  analytics: 'Analytics',
-  general: 'General',
-}
-
-const ALL_AREAS = Object.entries(AREA_NAMES)
+/* Areas — all 26 (19 account + 7 entity), grouped for dropdowns */
+const ACCOUNT_AREAS = Object.entries(AREA_NAMES)
   .filter(([code]) => !ENTITY_AREAS.has(code))
   .sort(([, a], [, b]) => a.localeCompare(b))
+
+const ENTITY_AREA_LIST = Object.entries(AREA_NAMES)
+  .filter(([code]) => ENTITY_AREAS.has(code))
+  .sort(([, a], [, b]) => a.localeCompare(b))
+
 
 const PRIORITY_COLORS: Record<string, { bg: string; fg: string }> = {
   Routine: { bg: '#3b82f620', fg: '#3b82f6' },
@@ -118,11 +128,24 @@ export function ReviewNotesTab({ engagementId }: { engagementId: number }) {
   const [resolvingId, setResolvingId] = useState<number | null>(null)
   const [resolutionNote, setResolutionNote] = useState('')
 
+  // Uploaded documents (for workpaper ref dropdown)
+  const [uploadedDocs, setUploadedDocs] = useState<{ title: string; tab_ref: string }[]>([])
+
   const q = (table: string) => (supabase.from as any)(table)
+
+  // Build combined workpaper labels — tab workpapers + uploaded documents
+  const workpaperLabels: Record<string, string> = useMemo(() => {
+    const labels = { ...TAB_WORKPAPERS }
+    uploadedDocs.forEach(doc => {
+      const key = `doc:${doc.title}`
+      labels[key] = `📎 ${doc.title}`
+    })
+    return labels
+  }, [uploadedDocs])
 
   /* ---- data fetching ---- */
   const fetchAll = useCallback(async () => {
-    const [notesRes, summaryRes] = await Promise.all([
+    const [notesRes, summaryRes, docsRes] = await Promise.all([
       q('engagement_review_notes')
         .select('*')
         .eq('engagement_id', engagementId)
@@ -131,9 +154,14 @@ export function ReviewNotesTab({ engagementId }: { engagementId: number }) {
         .select('*')
         .eq('engagement_id', engagementId)
         .maybeSingle(),
+      q('engagement_documents')
+        .select('title, tab_ref')
+        .eq('engagement_id', engagementId)
+        .order('title', { ascending: true }),
     ])
     if (notesRes.data) setNotes(notesRes.data as ReviewNote[])
     if (summaryRes.data) setSummary(summaryRes.data as ReviewSummary)
+    if (docsRes.data) setUploadedDocs(docsRes.data as { title: string; tab_ref: string }[])
     setLoading(false)
   }, [engagementId])
 
@@ -312,18 +340,34 @@ export function ReviewNotesTab({ engagementId }: { engagementId: number }) {
                 <select value={newNote.area_code} onChange={e => setNewNote({ ...newNote, area_code: e.target.value })}
                   style={{ width: '100%', padding: '7px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--fg)', fontSize: 13 }}>
                   <option value="">General (no area)</option>
-                  {ALL_AREAS.map(([code, name]) => (
-                    <option key={code} value={code}>{code} — {name}</option>
-                  ))}
+                  <optgroup label="Account areas">
+                    {ACCOUNT_AREAS.map(([code, name]) => (
+                      <option key={code} value={code}>{code} — {name}</option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Entity-level areas">
+                    {ENTITY_AREA_LIST.map(([code, name]) => (
+                      <option key={code} value={code}>{code} — {name}</option>
+                    ))}
+                  </optgroup>
                 </select>
               </div>
               <div>
                 <label style={{ fontSize: 12, color: 'var(--fg-muted)', display: 'block', marginBottom: 4 }}>Workpaper</label>
                 <select value={newNote.workpaper_ref} onChange={e => setNewNote({ ...newNote, workpaper_ref: e.target.value })}
                   style={{ width: '100%', padding: '7px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--fg)', fontSize: 13 }}>
-                  {Object.entries(WORKPAPER_LABELS).map(([k, v]) => (
-                    <option key={k} value={k}>{v}</option>
-                  ))}
+                  <optgroup label="Audit workpapers">
+                    {Object.entries(TAB_WORKPAPERS).map(([k, v]) => (
+                      <option key={k} value={k}>{v}</option>
+                    ))}
+                  </optgroup>
+                  {uploadedDocs.length > 0 && (
+                    <optgroup label="Uploaded documents">
+                      {uploadedDocs.map(doc => (
+                        <option key={`doc:${doc.title}`} value={`doc:${doc.title}`}>📎 {doc.title}</option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </div>
               <div>
@@ -391,9 +435,16 @@ export function ReviewNotesTab({ engagementId }: { engagementId: number }) {
           style={{ padding: '7px 12px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--fg)', fontSize: 13 }}>
           <option value="all">All areas</option>
           <option value="">General</option>
-          {ALL_AREAS.map(([code, name]) => (
-            <option key={code} value={code}>{code} — {name}</option>
-          ))}
+          <optgroup label="Account areas">
+            {ACCOUNT_AREAS.map(([code, name]) => (
+              <option key={code} value={code}>{code} — {name}</option>
+            ))}
+          </optgroup>
+          <optgroup label="Entity-level areas">
+            {ENTITY_AREA_LIST.map(([code, name]) => (
+              <option key={code} value={code}>{code} — {name}</option>
+            ))}
+          </optgroup>
         </select>
         <div style={{ flex: 1 }} />
         <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
@@ -456,7 +507,7 @@ export function ReviewNotesTab({ engagementId }: { engagementId: number }) {
                       padding: '2px 8px', borderRadius: 4, fontSize: 11,
                       background: 'var(--bg)', color: 'var(--fg-muted)',
                     }}>
-                      {WORKPAPER_LABELS[note.workpaper_ref] || note.workpaper_ref}
+                      {workpaperLabels[note.workpaper_ref] || note.workpaper_ref}
                     </span>
                   )}
                   <div style={{ flex: 1 }} />
