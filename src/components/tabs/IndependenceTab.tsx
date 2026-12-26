@@ -1,13 +1,14 @@
 /**
- * IndependenceTab.tsx — Independence, Conflicts & Compliance Module
+ * IndependenceTab.tsx — Acceptance, Independence, Conflicts & Compliance Module
  *
  * Sub-tabs:
- *   1. Team — manage engagement team members
- *   2. Independence — per-member independence declarations
- *   3. Threats — threat & safeguard register
- *   4. Conflicts — conflict check against firm client register
- *   5. Risk Score — weighted acceptance/continuance risk scoring
- *   6. Continuance — annual re-evaluation assessment
+ *   1. Acceptance — client acceptance checklist (was standalone AcceptanceTab)
+ *   2. Team — manage engagement team members
+ *   3. Independence — per-member independence declarations
+ *   4. Threats — threat & safeguard register
+ *   5. Conflicts — conflict check against firm client register
+ *   6. Risk Score — weighted acceptance/continuance risk scoring
+ *   7. Continuance — annual re-evaluation assessment
  *
  * ISA References: ISA 220.21-25, ISQM 1.30-32, IESBA Code 540-600,
  *                 FRC Ethical Standard, MLR 2017
@@ -16,6 +17,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '@/lib/supabase'
 import { RaiseReviewNote } from '@/components/RaiseReviewNote'
+import { AcceptanceTab } from '@/components/tabs/AcceptanceTab'
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -130,7 +132,7 @@ interface Continuance {
   decided_date: string | null
 }
 
-type SubTab = 'team' | 'independence' | 'threats' | 'conflicts' | 'risk-score' | 'continuance'
+type SubTab = 'acceptance' | 'team' | 'independence' | 'threats' | 'conflicts' | 'risk-score' | 'continuance'
 
 const ROLES = [
   'Engagement Partner', 'Engagement Quality Reviewer',
@@ -188,7 +190,7 @@ interface Props {
 /* ================================================================== */
 
 export function IndependenceTab({ engagementId }: Props) {
-  const [subTab, setSubTab] = useState<SubTab>('team')
+  const [subTab, setSubTab] = useState<SubTab>('acceptance')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
@@ -383,6 +385,7 @@ export function IndependenceTab({ engagementId }: Props) {
   if (loading) return <p style={{ color: 'var(--fg-muted)' }}>Loading independence & compliance...</p>
 
   const SUB_TABS: { key: SubTab; label: string; count?: number }[] = [
+    { key: 'acceptance', label: 'Acceptance' },
     { key: 'team', label: 'Team', count: teamMembers.length },
     { key: 'independence', label: 'Independence', count: declarations.filter(d => d.status === 'Pending').length },
     { key: 'threats', label: 'Threats', count: threats.filter(t => t.status === 'Open' || t.status === 'Escalated').length },
@@ -394,7 +397,7 @@ export function IndependenceTab({ engagementId }: Props) {
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-        <h2>Independence & compliance</h2>
+        <h2>Acceptance & ethics</h2>
       </div>
       <p style={{ color: 'var(--fg-muted)', marginBottom: 16, fontSize: 14 }}>
         ISA 220 / ISQM 1 / IESBA Code / FRC Ethical Standard
@@ -436,6 +439,9 @@ export function IndependenceTab({ engagementId }: Props) {
           </button>
         ))}
       </div>
+
+      {/* ---- ACCEPTANCE ---- */}
+      {subTab === 'acceptance' && <AcceptanceTab engagementId={engagementId} />}
 
       {/* ---- TEAM ---- */}
       {subTab === 'team' && (

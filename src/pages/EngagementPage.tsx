@@ -2,65 +2,32 @@ import { useState, useCallback } from 'react'
 import { useParams } from 'react-router-dom'
 import { useEngagement } from '@/hooks/useEngagements'
 import { StatusLifecycleBar } from '@/components/StatusLifecycleBar'
-import { AcceptanceTab } from '@/components/tabs/AcceptanceTab'
 import { IndependenceTab } from '@/components/tabs/IndependenceTab'
 import { SetupTab } from '@/components/tabs/SetupTab'
-import { MaterialityTab } from '@/components/tabs/MaterialityTab'
-import { PlanningMemoTab } from '@/components/tabs/PlanningMemoTab'
-import { AnalyticsTab } from '@/components/tabs/AnalyticsTab'
-import { TimelineTab } from '@/components/tabs/TimelineTab'
-import { AuditAreasTab } from '@/components/tabs/AuditAreasTab'
+import { PlanningHub } from '@/components/tabs/PlanningHub'
 import { TBTab } from '@/components/tabs/TBTab'
-import { MisstatementsTab } from '@/components/tabs/MisstatementsTab'
-import { CompletionTab } from '@/components/tabs/CompletionTab'
+import { RiskAssessmentHub } from '@/components/tabs/RiskAssessmentHub'
+import { TestingHub } from '@/components/tabs/TestingHub'
+import { CompletionHub } from '@/components/tabs/CompletionHub'
 import { WorkspacesTab } from '@/components/tabs/WorkspacesTab'
-import { RisksTab } from '@/components/tabs/RisksTab'
-import { SamplingTab } from '@/components/tabs/SamplingTab'
-import { ControlsTestingTab } from '@/components/tabs/ControlsTestingTab'
-import { SubstantiveTestingTab } from '@/components/tabs/SubstantiveTestingTab'
-import { ProceduresTab } from '@/components/tabs/ProceduresTab'
-import { ConclusionsTab } from '@/components/tabs/ConclusionsTab'
-import { ReviewNotesTab } from '@/components/tabs/ReviewNotesTab'
 
 type TabName =
-  | 'acceptance'
-  | 'independence'
+  | 'acceptance-ethics'
   | 'setup'
-  | 'materiality'
-  | 'memo'
-  | 'analytics'
-  | 'timeline'
-  | 'areas'
+  | 'planning'
   | 'trial-balance'
-  | 'risks'
-  | 'procedures'
-  | 'sampling'
-  | 'controls'
-  | 'substantive'
-  | 'conclusions'
-  | 'misstatements'
-  | 'review-notes'
+  | 'risk-assessment'
+  | 'testing'
   | 'completion'
   | 'workspaces'
 
 const TABS: { key: TabName; label: string }[] = [
-  { key: 'acceptance', label: 'Acceptance' },
-  { key: 'independence', label: 'Independence' },
+  { key: 'acceptance-ethics', label: 'Acceptance & Ethics' },
   { key: 'setup', label: 'Setup' },
-  { key: 'materiality', label: 'Materiality' },
-  { key: 'memo', label: 'Planning memo' },
-  { key: 'analytics', label: 'Analytics' },
-  { key: 'timeline', label: 'Timeline' },
-  { key: 'areas', label: 'Audit areas' },
+  { key: 'planning', label: 'Planning' },
   { key: 'trial-balance', label: 'Trial balance' },
-  { key: 'risks', label: 'Risks' },
-  { key: 'procedures', label: 'Procedures' },
-  { key: 'sampling', label: 'Sampling' },
-  { key: 'controls', label: 'Controls' },
-  { key: 'substantive', label: 'Substantive' },
-  { key: 'conclusions', label: 'Conclusions' },
-  { key: 'misstatements', label: 'Misstatements' },
-  { key: 'review-notes', label: 'Review notes' },
+  { key: 'risk-assessment', label: 'Risk assessment' },
+  { key: 'testing', label: 'Testing' },
   { key: 'completion', label: 'Completion' },
   { key: 'workspaces', label: 'Workspaces' },
 ]
@@ -69,7 +36,7 @@ export function EngagementPage() {
   const { id } = useParams<{ id: string }>()
   const engagementId = id ? parseInt(id, 10) : null
   const { engagement, loading } = useEngagement(engagementId)
-  const [activeTab, setActiveTab] = useState<TabName>('acceptance')
+  const [activeTab, setActiveTab] = useState<TabName>('acceptance-ethics')
   const [engagementStatus, setEngagementStatus] = useState(engagement?.status || 'Setup')
 
   // Keep local status in sync when engagement loads
@@ -134,24 +101,13 @@ export function EngagementPage() {
       </div>
 
       {/* Tab content */}
-      {activeTab === 'acceptance' && <AcceptanceTab engagementId={engagement.id} />}
-      {activeTab === 'independence' && <IndependenceTab engagementId={engagement.id} />}
+      {activeTab === 'acceptance-ethics' && <IndependenceTab engagementId={engagement.id} />}
       {activeTab === 'setup' && <SetupTab engagement={engagement} />}
-      {activeTab === 'materiality' && <MaterialityTab engagementId={engagement.id} />}
-      {activeTab === 'memo' && <PlanningMemoTab engagementId={engagement.id} />}
-      {activeTab === 'analytics' && <AnalyticsTab engagementId={engagement.id} />}
-      {activeTab === 'timeline' && <TimelineTab engagementId={engagement.id} reportDate={engagement.report_date} />}
-      {activeTab === 'areas' && <AuditAreasTab engagementId={engagement.id} />}
+      {activeTab === 'planning' && <PlanningHub engagementId={engagement.id} reportDate={engagement.report_date} />}
       {activeTab === 'trial-balance' && <TBTab engagementId={engagement.id} />}
-      {activeTab === 'risks' && <RisksTab engagementId={engagement.id} />}
-      {activeTab === 'procedures' && <ProceduresTab engagementId={engagement.id} />}
-      {activeTab === 'sampling' && <SamplingTab engagementId={engagement.id} />}
-      {activeTab === 'controls' && <ControlsTestingTab engagementId={engagement.id} />}
-      {activeTab === 'substantive' && <SubstantiveTestingTab engagementId={engagement.id} />}
-      {activeTab === 'conclusions' && <ConclusionsTab engagementId={engagement.id} />}
-      {activeTab === 'misstatements' && <MisstatementsTab engagementId={engagement.id} />}
-      {activeTab === 'review-notes' && <ReviewNotesTab engagementId={engagement.id} />}
-      {activeTab === 'completion' && <CompletionTab engagementId={engagement.id} />}
+      {activeTab === 'risk-assessment' && <RiskAssessmentHub engagementId={engagement.id} />}
+      {activeTab === 'testing' && <TestingHub engagementId={engagement.id} />}
+      {activeTab === 'completion' && <CompletionHub engagementId={engagement.id} />}
       {activeTab === 'workspaces' && <WorkspacesTab engagementId={engagement.id} />}
     </div>
   )
