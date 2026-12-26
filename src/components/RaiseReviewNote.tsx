@@ -43,6 +43,7 @@ const PRIORITY_STYLES: Record<Priority, { bg: string; border: string }> = {
 export function RaiseReviewNote({ engagementId, workpaperRef, areaCode }: Props) {
   const [open, setOpen] = useState(false)
   const [noteText, setNoteText] = useState('')
+  const [sectionRef, setSectionRef] = useState('')
   const [priority, setPriority] = useState<Priority>('Routine')
   const [selectedArea, setSelectedArea] = useState(areaCode || '')
   const [saving, setSaving] = useState(false)
@@ -55,6 +56,7 @@ export function RaiseReviewNote({ engagementId, workpaperRef, areaCode }: Props)
       engagement_id: engagementId,
       workpaper_ref: workpaperRef,
       area_code: selectedArea || null,
+      section_ref: sectionRef.trim() || null,
       note_text: noteText.trim(),
       priority,
       status: 'Open',
@@ -64,6 +66,7 @@ export function RaiseReviewNote({ engagementId, workpaperRef, areaCode }: Props)
       alert(error.message)
     } else {
       setNoteText('')
+      setSectionRef('')
       setPriority('Routine')
       setSelectedArea(areaCode || '')
       setSuccess(true)
@@ -166,6 +169,14 @@ export function RaiseReviewNote({ engagementId, workpaperRef, areaCode }: Props)
             ))}
           </optgroup>
         </select>
+
+        {/* Section / Reference */}
+        <input
+          value={sectionRef}
+          onChange={e => setSectionRef(e.target.value)}
+          placeholder="Section ref — e.g. ISA 220.25, Bank confirmation, Sample item 3"
+          style={{ fontSize: 13, padding: '7px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--fg)' }}
+        />
 
         {/* Note text */}
         <textarea

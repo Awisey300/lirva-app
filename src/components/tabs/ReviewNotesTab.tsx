@@ -47,6 +47,7 @@ interface ReviewNote {
   engagement_id: number
   area_code: string | null
   workpaper_ref: string | null
+  section_ref: string | null
   note_text: string
   priority: 'Routine' | 'Significant' | 'Critical'
   raised_by: string | null
@@ -118,6 +119,7 @@ export function ReviewNotesTab({ engagementId }: { engagementId: number }) {
   const [newNote, setNewNote] = useState({
     area_code: '',
     workpaper_ref: 'general',
+    section_ref: '',
     note_text: '',
     priority: 'Routine' as ReviewNote['priority'],
   })
@@ -178,7 +180,8 @@ export function ReviewNotesTab({ engagementId }: { engagementId: number }) {
         const match =
           n.note_text.toLowerCase().includes(term) ||
           (n.response_text || '').toLowerCase().includes(term) ||
-          (n.area_code || '').toLowerCase().includes(term)
+          (n.area_code || '').toLowerCase().includes(term) ||
+          (n.section_ref || '').toLowerCase().includes(term)
         if (!match) return false
       }
       return true
@@ -193,13 +196,14 @@ export function ReviewNotesTab({ engagementId }: { engagementId: number }) {
       engagement_id: engagementId,
       area_code: newNote.area_code || null,
       workpaper_ref: newNote.workpaper_ref || null,
+      section_ref: newNote.section_ref.trim() || null,
       note_text: newNote.note_text,
       priority: newNote.priority,
       status: 'Open',
     })
     if (error) alert(error.message)
     else {
-      setNewNote({ area_code: '', workpaper_ref: 'general', note_text: '', priority: 'Routine' })
+      setNewNote({ area_code: '', workpaper_ref: 'general', section_ref: '', note_text: '', priority: 'Routine' })
       setShowForm(false)
       await fetchAll()
     }
@@ -381,6 +385,17 @@ export function ReviewNotesTab({ engagementId }: { engagementId: number }) {
               </div>
             </div>
             <div>
+              <label style={{ fontSize: 12, color: 'var(--fg-muted)', display: 'block', marginBottom: 4 }}>
+                Section / Reference <span style={{ fontWeight: 400 }}>(specific question, ISA para, document name)</span>
+              </label>
+              <input
+                value={newNote.section_ref}
+                onChange={e => setNewNote({ ...newNote, section_ref: e.target.value })}
+                placeholder="e.g. Competence — ISA 220.25, Bank confirmation letter, Sample item 3…"
+                style={{ width: '100%', padding: '7px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--fg)', fontSize: 13 }}
+              />
+            </div>
+            <div>
               <label style={{ fontSize: 12, color: 'var(--fg-muted)', display: 'block', marginBottom: 4 }}>Review note</label>
               <textarea
                 value={newNote.note_text}
@@ -508,6 +523,14 @@ export function ReviewNotesTab({ engagementId }: { engagementId: number }) {
                       background: 'var(--bg)', color: 'var(--fg-muted)',
                     }}>
                       {workpaperLabels[note.workpaper_ref] || note.workpaper_ref}
+                    </span>
+                  )}
+                  {note.section_ref && (
+                    <span style={{
+                      padding: '2px 8px', borderRadius: 4, fontSize: 11,
+                      background: '#f59e0b10', color: '#f59e0b', fontStyle: 'italic',
+                    }}>
+                      § {note.section_ref}
                     </span>
                   )}
                   <div style={{ flex: 1 }} />
