@@ -747,6 +747,8 @@ export function ProceduresTab({ engagementId }: Props) {
           )
         })
       )}
+
+      <RaiseReviewNote engagementId={engagementId} workpaperRef="procedures" />
     </div>
   )
 
@@ -851,7 +853,6 @@ export function ProceduresTab({ engagementId }: Props) {
             </div>
           )}
 
-      <RaiseReviewNote engagementId={engagementId} workpaperRef="procedures" />
         </div>
       )
     })
