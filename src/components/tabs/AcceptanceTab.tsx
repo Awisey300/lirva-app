@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useRealtimeSubscription } from '@/hooks/useRealtimeSubscription'
 import { EvidenceAttachments } from '@/components/EvidenceAttachments'
+import { RaiseReviewNote } from '@/components/RaiseReviewNote'
 import type {
   EngagementAcceptance,
   EngagementAcceptanceResponse,
@@ -287,6 +288,7 @@ export function AcceptanceTab({ engagementId }: Props) {
           </div>
         </div>
       </div>
+      <RaiseReviewNote engagementId={engagementId} workpaperRef="acceptance" />
     </div>
   )
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useRealtimeSubscription } from '@/hooks/useRealtimeSubscription'
+import { RaiseReviewNote } from '@/components/RaiseReviewNote'
 import type { Phase, ReviewSprint, ReviewPoint, Stakeholder } from '@/types/database'
 
 interface Milestone {
@@ -330,6 +331,7 @@ export function TimelineTab({ engagementId, reportDate }: Props) {
           )}
         </>
       )}
+      <RaiseReviewNote engagementId={engagementId} workpaperRef="timeline" />
     </div>
   )
 }

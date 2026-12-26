@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useRealtimeSubscription } from '@/hooks/useRealtimeSubscription'
+import { RaiseReviewNote } from '@/components/RaiseReviewNote'
 import type { EngagementArea, Stakeholder, AreaStatus, RiskLevel } from '@/types/database'
 
 /** The 18 canonical Lirva audit areas */
@@ -261,6 +262,7 @@ export function AuditAreasTab({ engagementId }: Props) {
           </div>
         )
       })}
+      <RaiseReviewNote engagementId={engagementId} workpaperRef="audit-areas" />
     </div>
   )
 }

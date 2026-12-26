@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { supabase } from '@/lib/supabase'
+import { RaiseReviewNote } from '@/components/RaiseReviewNote'
 import type { Engagement, EngagementStatus } from '@/types/database'
 
 interface Props {
@@ -144,6 +145,7 @@ export function SetupTab({ engagement }: Props) {
           </div>
         </div>
       )}
+      <RaiseReviewNote engagementId={engagement.id} workpaperRef="setup" />
     </div>
   )
 }
