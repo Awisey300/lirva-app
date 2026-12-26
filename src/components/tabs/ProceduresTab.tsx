@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, Fragment } from 'react'
 import { supabase } from '@/lib/supabase'
 import { AREA_NAMES, ENTITY_AREAS } from '@/lib/audit-constants'
+import { RaiseReviewNote } from '@/components/RaiseReviewNote'
 
 // Types for library data (not in generated types — using (supabase.from as any) pattern)
 interface LibraryProcedure {
@@ -849,6 +850,8 @@ export function ProceduresTab({ engagementId }: Props) {
               </div>
             </div>
           )}
+
+      <RaiseReviewNote engagementId={engagementId} workpaperRef="procedures" />
         </div>
       )
     })

@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase'
 import { useRealtimeSubscription } from '@/hooks/useRealtimeSubscription'
 import { AttachmentsPanel } from '@/components/AttachmentsPanel'
 import type { EngagementMateriality, MaterialityBenchmark } from '@/types/database'
+import { RaiseReviewNote } from '@/components/RaiseReviewNote'
 
 interface Props {
   engagementId: number
@@ -295,6 +296,8 @@ export function MaterialityTab({ engagementId }: Props) {
           label="Supporting documents"
         />
       </div>
+
+      <RaiseReviewNote engagementId={engagementId} workpaperRef="materiality" />
     </div>
   )
 }

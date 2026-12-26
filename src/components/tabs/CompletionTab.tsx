@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useRealtimeSubscription } from '@/hooks/useRealtimeSubscription'
 import { fetchAllEngagementData, generatePDF, generateExcel } from '@/lib/generateAuditMemo'
+import { RaiseReviewNote } from '@/components/RaiseReviewNote'
 import type {
   EngagementCompletionResponse,
   LibraryCompletionItem,
@@ -420,6 +421,8 @@ export function CompletionTab({ engagementId }: Props) {
           </div>
         </div>
       )}
+
+      <RaiseReviewNote engagementId={engagementId} workpaperRef="completion" />
     </div>
   )
 }

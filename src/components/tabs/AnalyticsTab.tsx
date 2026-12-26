@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useRealtimeSubscription } from '@/hooks/useRealtimeSubscription'
 import type { EngagementAnalytic, AnalyticsStage } from '@/types/database'
+import { RaiseReviewNote } from '@/components/RaiseReviewNote'
 
 const AREA_NAMES: Record<string, string> = {
   CSH: 'Cash', REC: 'Receivables', INV: 'Inventory', PPE: 'PPE',
@@ -277,6 +278,8 @@ export function AnalyticsTab({ engagementId }: Props) {
           </table>
         </div>
       )}
+
+      <RaiseReviewNote engagementId={engagementId} workpaperRef="analytics" />
     </div>
   )
 }

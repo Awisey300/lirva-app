@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, Fragment } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useRealtimeSubscription } from '@/hooks/useRealtimeSubscription'
+import { RaiseReviewNote } from '@/components/RaiseReviewNote'
 import type {
   LibraryRisk,
   EngagementRiskOverride,
@@ -1549,6 +1550,8 @@ export function RisksTab({ engagementId }: Props) {
           </div>
         </div>
       )}
+
+      <RaiseReviewNote engagementId={engagementId} workpaperRef="risks" />
     </div>
   )
 }

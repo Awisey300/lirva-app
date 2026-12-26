@@ -13,6 +13,7 @@ import type {
   ControlTestStatus,
 } from '@/types/database'
 import { AREA_NAMES } from '@/lib/audit-constants'
+import { RaiseReviewNote } from '@/components/RaiseReviewNote'
 
 
 interface Props { engagementId: number }
@@ -421,6 +422,8 @@ export function ControlsTestingTab({ engagementId }: Props) {
           </div>
         )
       )}
+
+      <RaiseReviewNote engagementId={engagementId} workpaperRef="controls" />
     </div>
   )
 }

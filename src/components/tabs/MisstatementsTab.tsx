@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase'
 import { useRealtimeSubscription } from '@/hooks/useRealtimeSubscription'
 import { AREA_NAMES } from '@/lib/audit-constants'
 import type { EngagementMisstatement, MisstatementSummary, MisstatementType } from '@/types/database'
+import { RaiseReviewNote } from '@/components/RaiseReviewNote'
 
 interface Props {
   engagementId: number
@@ -218,6 +219,8 @@ export function MisstatementsTab({ engagementId }: Props) {
           </table>
         </div>
       )}
+
+      <RaiseReviewNote engagementId={engagementId} workpaperRef="misstatements" />
     </div>
   )
 }

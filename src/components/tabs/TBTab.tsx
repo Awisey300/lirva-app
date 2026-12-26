@@ -20,6 +20,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import * as XLSX from 'xlsx'
 import { supabase } from '@/lib/supabase'
 import { AREA_NAMES, ENTITY_AREAS } from '@/lib/audit-constants'
+import { RaiseReviewNote } from '@/components/RaiseReviewNote'
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -1503,6 +1504,8 @@ export function TBTab({ engagementId }: { engagementId: number }) {
           )}
         </div>
       )}
+
+      <RaiseReviewNote engagementId={engagementId} workpaperRef="trial-balance" />
     </div>
   )
 }

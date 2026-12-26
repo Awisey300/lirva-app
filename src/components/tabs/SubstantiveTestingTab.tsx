@@ -8,6 +8,7 @@ import type {
   SubstantiveTestStatus,
 } from '@/types/database'
 import { AREA_NAMES, ASSERTION_DEFS, CATEGORY_COLORS } from '@/lib/audit-constants'
+import { RaiseReviewNote } from '@/components/RaiseReviewNote'
 
 
 interface Props { engagementId: number }
@@ -257,6 +258,8 @@ export function SubstantiveTestingTab({ engagementId }: Props) {
           </div>
         ))
       )}
+
+      <RaiseReviewNote engagementId={engagementId} workpaperRef="substantive" />
     </div>
   )
 }

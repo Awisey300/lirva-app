@@ -10,6 +10,7 @@ import type {
   EngagementControl,
 } from '@/types/database'
 import { AREA_NAMES } from '@/lib/audit-constants'
+import { RaiseReviewNote } from '@/components/RaiseReviewNote'
 
 
 
@@ -289,6 +290,8 @@ export function ConclusionsTab({ engagementId }: Props) {
           )
         })
       )}
+
+      <RaiseReviewNote engagementId={engagementId} workpaperRef="conclusions" />
     </div>
   )
 }

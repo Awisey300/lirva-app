@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase'
 import { useRealtimeSubscription } from '@/hooks/useRealtimeSubscription'
 import { AttachmentsPanel } from '@/components/AttachmentsPanel'
 import type { EngagementPlanningMemo, PlanningMemoStatus } from '@/types/database'
+import { RaiseReviewNote } from '@/components/RaiseReviewNote'
 
 interface Props {
   engagementId: number
@@ -138,6 +139,8 @@ export function PlanningMemoTab({ engagementId }: Props) {
           label="Supporting documents"
         />
       </div>
+
+      <RaiseReviewNote engagementId={engagementId} workpaperRef="planning-memo" />
     </div>
   )
 }
