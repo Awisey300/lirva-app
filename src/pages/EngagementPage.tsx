@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { useEngagement } from '@/hooks/useEngagements'
 import { StatusLifecycleBar } from '@/components/StatusLifecycleBar'
 import { AcceptanceTab } from '@/components/tabs/AcceptanceTab'
+import { IndependenceTab } from '@/components/tabs/IndependenceTab'
 import { SetupTab } from '@/components/tabs/SetupTab'
 import { MaterialityTab } from '@/components/tabs/MaterialityTab'
 import { PlanningMemoTab } from '@/components/tabs/PlanningMemoTab'
@@ -23,6 +24,7 @@ import { ReviewNotesTab } from '@/components/tabs/ReviewNotesTab'
 
 type TabName =
   | 'acceptance'
+  | 'independence'
   | 'setup'
   | 'materiality'
   | 'memo'
@@ -43,6 +45,7 @@ type TabName =
 
 const TABS: { key: TabName; label: string }[] = [
   { key: 'acceptance', label: 'Acceptance' },
+  { key: 'independence', label: 'Independence' },
   { key: 'setup', label: 'Setup' },
   { key: 'materiality', label: 'Materiality' },
   { key: 'memo', label: 'Planning memo' },
@@ -132,6 +135,7 @@ export function EngagementPage() {
 
       {/* Tab content */}
       {activeTab === 'acceptance' && <AcceptanceTab engagementId={engagement.id} />}
+      {activeTab === 'independence' && <IndependenceTab engagementId={engagement.id} />}
       {activeTab === 'setup' && <SetupTab engagement={engagement} />}
       {activeTab === 'materiality' && <MaterialityTab engagementId={engagement.id} />}
       {activeTab === 'memo' && <PlanningMemoTab engagementId={engagement.id} />}
